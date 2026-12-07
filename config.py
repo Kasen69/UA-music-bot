@@ -25,6 +25,7 @@ TEAM_USERNAMES: list[str] = [
     "@zaeratori",
     "@soda_2145",
     "@Wertreb",
+    "@Kasen69",
 ]
 
 ADMIN_IDS: set[int] = {879144294}
