@@ -3,14 +3,16 @@ from aiogram import Bot
 from config import COMMUNITY_CHAT_ID, TEAM_USERNAMES
 
 
-async def get_team_mentions(bot: Bot) -> list[str]:
+async def get_team_mentions(bot: Bot, exclude_username: str | None = None) -> list[str]:
     mentions: list[str] = []
+    excluded = exclude_username.replace("@", "").strip().lower() if exclude_username else ""
 
     if TEAM_USERNAMES:
         for raw in TEAM_USERNAMES:
-            # Прибираємо @ і випадкові пробіли до/після символу
             username = raw.replace("@", "").strip()
             if not username or username.lower().endswith("bot"):
+                continue
+            if excluded and username.lower() == excluded:
                 continue
             mentions.append(f"@{escape(username)}")
         return mentions
@@ -21,6 +23,8 @@ async def get_team_mentions(bot: Bot) -> list[str]:
         if user.is_bot:
             continue
         if user.username:
+            if excluded and user.username.lower() == excluded:
+                continue
             mentions.append(f"@{escape(user.username)}")
         else:
             mentions.append(f'<a href="tg://user?id={user.id}">{escape(user.first_name)}</a>')
@@ -33,10 +37,10 @@ def build_announcement_messages(
     mentions: list[str],
     chunk_size: int = 5,
 ) -> list[str]:
-    # 1. Перше повідомлення — виключно сам текст оголошення
+    # 1-ше повідомлення — чистий текст оголошення
     messages = [escape(text)]
 
-    # 2. Наступні повідомлення — тільки теги, розбиті по 5 людей
+    # Наступні повідомлення — теги по 5 людей
     chunks = [mentions[i : i + chunk_size] for i in range(0, len(mentions), chunk_size)]
     for chunk in chunks:
         messages.append(" ".join(chunk))

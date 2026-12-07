@@ -18,7 +18,7 @@ STORAGE_FILE = BASE_DIR / "posts.json"
 
 TEAM_USERNAMES: list[str] = [
     "@zahar_uuu",
-    "@nazarkuman",
+    "@d0c1161",
     "@one_pis34",
     "@Qi_Yan",
     "@Va_17ret",
