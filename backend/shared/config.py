@@ -1,0 +1,63 @@
+"""Unified application configuration shared across backend (bot and api)."""
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Directory structure (classic monorepo: UA Music/backend/)
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+ROOT_DIR = BACKEND_DIR.parent
+SHARED_DIR = BACKEND_DIR / "shared"
+
+# Load .env from backend/ first, with fallback to monorepo root
+if (BACKEND_DIR / ".env").exists():
+    load_dotenv(BACKEND_DIR / ".env")
+else:
+    load_dotenv(ROOT_DIR / ".env")
+
+# Telegram Bot settings
+BOT_TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_BOT_TOKEN = BOT_TOKEN
+CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "")
+
+# Gemini AI settings
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+# Shared storage file path
+_custom_storage = os.getenv("STORAGE_FILE")
+STORAGE_FILE = Path(_custom_storage) if _custom_storage else (SHARED_DIR / "data" / "posts.json")
+
+# FastAPI settings
+API_HOST = os.getenv("API_HOST", "0.0.0.0")
+API_PORT = int(os.getenv("API_PORT", "8000"))
+API_CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("API_CORS_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+
+# Team & community settings
+TEAM_USERNAMES: list[str] = [
+    "@zahar_uuu",
+    "@d0c1161",
+    "@one_pis34",
+    "@Qi_Yan",
+    "@Va_17ret",
+    "@zaeratori",
+    "@soda_2145",
+    "@Wertreb",
+    "@Kasen69",
+]
+
+ADMIN_IDS: set[int] = {879144294}
+COMMUNITY_CHAT_ID: int = -1004455018043
+ANNOUNCEMENTS_THREAD_ID: int = 4
+
+
+def check_bot_token() -> None:
+    """Validate that a Telegram bot token is configured."""
+    if not BOT_TOKEN:
+        raise ValueError(
+            "TOKEN (або TELEGRAM_BOT_TOKEN) не знайдено у змінних середовища чи у файлі backend/.env!"
+        )
