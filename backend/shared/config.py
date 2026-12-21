@@ -1,5 +1,3 @@
-"""Unified application configuration shared across backend (bot and api)."""
-
 import os
 from pathlib import Path
 from dotenv import load_dotenv
@@ -50,7 +48,9 @@ TEAM_USERNAMES: list[str] = [
     "@Kasen69",
 ]
 
-ADMIN_IDS: set[int] = {879144294}
+_raw_manager_id = os.getenv("manager_id") or os.getenv("MANAGER_ID") or "879144294"
+MANAGER_ID: int = int(_raw_manager_id)
+ADMIN_IDS: set[int] = {MANAGER_ID}
 COMMUNITY_CHAT_ID: int = -1004455018043
 ANNOUNCEMENTS_THREAD_ID: int = 4
 

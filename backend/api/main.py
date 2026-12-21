@@ -1,5 +1,3 @@
-"""FastAPI application entrypoint for UA Music."""
-
 import sys
 from pathlib import Path
 
@@ -12,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.routes.health import router as health_router
 from api.routes.posts import router as posts_router
+from api.routes.telegram import router as telegram_router
 from shared.config import API_CORS_ORIGINS, API_HOST, API_PORT
 
 
@@ -33,6 +32,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health_router)
     application.include_router(posts_router)
+    application.include_router(telegram_router)
 
     return application
 

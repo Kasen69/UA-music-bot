@@ -1,0 +1,264 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import {
+  NButton,
+  NCard,
+  NEmpty,
+  NInput,
+  NPopconfirm,
+  NRadioButton,
+  NRadioGroup,
+  NSpace,
+  NSpin,
+  NTag,
+} from 'naive-ui'
+import type { PostItem, PostStatus } from '../types/post'
+
+const props = defineProps<{
+  posts: PostItem[]
+  loading: boolean
+  busyPostId: string | null
+  channelUsername: string
+}>()
+
+const emit = defineEmits<{
+  (e: 'refresh'): void
+  (e: 'edit', post: PostItem): void
+  (e: 'approve', postId: string): void
+  (e: 'publish', postId: string, target: 'channel' | 'manager'): void
+  (e: 'delete', postId: string): void
+  (e: 'go-create'): void
+}>()
+
+const statusFilter = ref<'all' | PostStatus>('all')
+const searchQuery = ref('')
+
+const statusCounts = computed(() => {
+  const counts: Record<'all' | PostStatus, number> = {
+    all: props.posts.length,
+    draft: 0,
+    reviewed: 0,
+    approved: 0,
+    published: 0,
+  }
+  for (const post of props.posts) {
+    counts[post.status] = (counts[post.status] || 0) + 1
+  }
+  return counts
+})
+
+const filteredPosts = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return props.posts.filter((post) => {
+    if (statusFilter.value !== 'all' && post.status !== statusFilter.value) {
+      return false
+    }
+    if (!q) return true
+    const haystack = [
+      post.title,
+      post.content,
+      post.source_ref,
+      ...(post.hashtags || []),
+    ]
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(q)
+  })
+})
+
+function statusTagType(status: PostStatus): 'default' | 'info' | 'success' | 'warning' {
+  switch (status) {
+    case 'published':
+      return 'success'
+    case 'approved':
+      return 'info'
+    case 'reviewed':
+      return 'warning'
+    default:
+      return 'default'
+  }
+}
+
+function sourceLabel(source: string): string {
+  switch (source) {
+    case 'youtube':
+      return 'YouTube'
+    case 'image':
+      return 'Image'
+    default:
+      return 'Text'
+  }
+}
+
+function formatDate(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString()
+  } catch {
+    return iso
+  }
+}
+</script>
+
+<template>
+  <div class="space-y-4">
+    <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <NRadioGroup v-model:value="statusFilter" size="small">
+        <NRadioButton value="all">All ({{ statusCounts.all }})</NRadioButton>
+        <NRadioButton value="draft">Draft ({{ statusCounts.draft }})</NRadioButton>
+        <NRadioButton value="reviewed">Reviewed ({{ statusCounts.reviewed }})</NRadioButton>
+        <NRadioButton value="approved">Approved ({{ statusCounts.approved }})</NRadioButton>
+        <NRadioButton value="published">Published ({{ statusCounts.published }})</NRadioButton>
+      </NRadioGroup>
+
+      <div class="flex items-center gap-2">
+        <NInput
+          v-model:value="searchQuery"
+          clearable
+          size="small"
+          placeholder="Search posts..."
+          class="w-full md:w-72"
+        />
+        <NButton size="small" secondary :loading="loading" @click="emit('refresh')">
+          <template #icon>
+            <i class="fa-solid fa-rotate" />
+          </template>
+          Refresh
+        </NButton>
+      </div>
+    </div>
+
+    <NSpin :show="loading">
+      <div v-if="!loading && filteredPosts.length === 0" class="py-12">
+        <NEmpty description="No posts found.">
+          <template #extra>
+            <NButton type="primary" size="small" @click="emit('go-create')">
+              <template #icon>
+                <i class="fa-solid fa-plus" />
+              </template>
+              Create Post
+            </NButton>
+          </template>
+        </NEmpty>
+      </div>
+
+      <div v-else class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <NCard
+          v-for="post in filteredPosts"
+          :key="post.id"
+          size="small"
+          class="flex flex-col justify-between"
+        >
+          <template #header>
+            <div class="flex items-start justify-between gap-2">
+              <div class="font-semibold text-base leading-snug line-clamp-2">
+                {{ post.title }}
+              </div>
+              <NTag :type="statusTagType(post.status)" size="small" class="shrink-0 uppercase">
+                {{ post.status }}
+              </NTag>
+            </div>
+          </template>
+
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
+              <NTag size="tiny" bordered>{{ sourceLabel(post.source_type) }}</NTag>
+              <span>{{ formatDate(post.updated_at || post.created_at) }}</span>
+            </div>
+
+            <p class="whitespace-pre-line text-sm leading-relaxed line-clamp-6">
+              {{ post.content }}
+            </p>
+
+            <div v-if="post.hashtags?.length" class="flex flex-wrap gap-1.5">
+              <NTag
+                v-for="tag in post.hashtags"
+                :key="tag"
+                size="small"
+                :bordered="false"
+              >
+                {{ tag.startsWith('#') ? tag : `#${tag}` }}
+              </NTag>
+            </div>
+          </div>
+
+          <template #action>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <NSpace size="small">
+                <NButton
+                  size="small"
+                  secondary
+                  :disabled="busyPostId === post.id"
+                  @click="emit('edit', post)"
+                >
+                  <template #icon>
+                    <i class="fa-solid fa-pen" />
+                  </template>
+                  Edit
+                </NButton>
+
+                <NButton
+                  v-if="post.status !== 'approved' && post.status !== 'published'"
+                  size="small"
+                  secondary
+                  type="info"
+                  :loading="busyPostId === post.id"
+                  @click="emit('approve', post.id)"
+                >
+                  <template #icon>
+                    <i class="fa-solid fa-check" />
+                  </template>
+                  Approve
+                </NButton>
+
+                <NPopconfirm @positive-click="emit('publish', post.id, 'channel')">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      type="success"
+                      secondary
+                      :loading="busyPostId === post.id"
+                    >
+                      <template #icon>
+                        <i class="fa-solid fa-paper-plane" />
+                      </template>
+                      Publish
+                    </NButton>
+                  </template>
+                  Publish to {{ channelUsername || 'Telegram channel' }}?
+                </NPopconfirm>
+
+                <NButton
+                  size="small"
+                  quaternary
+                  :loading="busyPostId === post.id"
+                  @click="emit('publish', post.id, 'manager')"
+                >
+                  <template #icon>
+                    <i class="fa-solid fa-user-tie" />
+                  </template>
+                  Manager
+                </NButton>
+              </NSpace>
+
+              <NPopconfirm @positive-click="emit('delete', post.id)">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    type="error"
+                    quaternary
+                    :loading="busyPostId === post.id"
+                  >
+                    <template #icon>
+                      <i class="fa-solid fa-trash" />
+                    </template>
+                  </NButton>
+                </template>
+                Delete this post?
+              </NPopconfirm>
+            </div>
+          </template>
+        </NCard>
+      </div>
+    </NSpin>
+  </div>
+</template>

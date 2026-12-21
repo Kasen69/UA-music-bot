@@ -1,5 +1,3 @@
-"""Data models for posts and review system."""
-
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
@@ -41,6 +39,7 @@ class PostItem(BaseModel):
         self,
         new_content: Optional[str] = None,
         new_title: Optional[str] = None,
+        new_hashtags: Optional[List[str]] = None,
         new_status: Optional[PostStatus] = None,
         notes: Optional[str] = None,
     ) -> None:
@@ -49,6 +48,8 @@ class PostItem(BaseModel):
             self.content = new_content
         if new_title is not None:
             self.title = new_title
+        if new_hashtags is not None:
+            self.hashtags = new_hashtags
         if new_status is not None:
             self.status = new_status
         if notes is not None:
