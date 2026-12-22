@@ -179,3 +179,190 @@ def test_telegram_status_and_publish(api_client: TestClient):
     assert pub_resp.status_code == 200
     assert pub_resp.json()["post"]["status"] == "published"
     assert pub_resp.json()["chat_id"] == "@uaoldmusic"
+
+
+def test_sync_telegram_reverts_deleted_post_to_draft(api_client: TestClient, telegram_service):
+    create_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Пост для синхронізації",
+            "content": "Текст поста, який видалять у Telegram.",
+            "hashtags": ["#UAMusic"],
+        },
+        headers={"X-User": "@Kasen69"},
+    )
+    assert create_resp.status_code == 201
+    post_id = create_resp.json()["id"]
+
+    pub_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/publish",
+        json={"target": "channel"},
+        headers={"X-User": "@Kasen69"},
+    )
+    assert pub_resp.status_code == 200
+    assert pub_resp.json()["post"]["status"] == "published"
+
+    # Simulate the message being deleted from Telegram
+    telegram_service.deleted_post_ids.add(post_id)
+
+    sync_resp = api_client.post("/api/v1/posts/sync-telegram", headers={"X-User": "@Kasen69"})
+    assert sync_resp.status_code == 200
+    sync_data = sync_resp.json()
+    assert sync_data["checked"] == 1
+    assert sync_data["reverted_count"] == 1
+    assert sync_data["reverted_ids"] == [post_id]
+
+    refetched = api_client.get(f"/api/v1/posts/{post_id}")
+    assert refetched.status_code == 200
+    assert refetched.json()["status"] == "draft"
+    assert "telegram_message_id" not in refetched.json()["metadata"]
+
+    logs_resp = api_client.get("/api/v1/logs", params={"category": "telegram"})
+    assert logs_resp.status_code == 200
+    actions = [entry["action"] for entry in logs_resp.json()]
+    assert "post.reverted_to_draft" in actions
+
+
+def test_post_audio_upload_publish_and_delete(api_client: TestClient):
+    create_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Музичний пост",
+            "content": "Пост із прикріпленим аудіофайлом.",
+            "hashtags": ["#UAMusic"],
+        },
+        headers={"X-User": "@vovakiriliuk"},
+    )
+    assert create_resp.status_code == 201
+    post_id = create_resp.json()["id"]
+
+    # Reject unsupported audio format
+    bad_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/audio",
+        files={"file": ("readme.txt", b"not audio", "text/plain")},
+    )
+    assert bad_resp.status_code == 400
+
+    # Upload audio file
+    upload_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/audio",
+        files={"file": ("track.mp3", b"ID3fake-mp3-bytes", "audio/mpeg")},
+        headers={"X-User": "@vovakiriliuk"},
+    )
+    assert upload_resp.status_code == 200
+    uploaded = upload_resp.json()
+    assert uploaded["metadata"]["audio_filename"] == "track.mp3"
+    assert uploaded["metadata"]["audio_size"] == len(b"ID3fake-mp3-bytes")
+
+    # Stream uploaded audio
+    stream_resp = api_client.get(f"/api/v1/posts/{post_id}/audio")
+    assert stream_resp.status_code == 200
+    assert stream_resp.content == b"ID3fake-mp3-bytes"
+
+    # Publish with audio (audio sent in the next message -> 2 message IDs)
+    pub_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/publish",
+        json={"target": "channel"},
+        headers={"X-User": "@vovakiriliuk"},
+    )
+    assert pub_resp.status_code == 200
+    assert pub_resp.json()["has_audio"] is True
+    assert pub_resp.json()["telegram_message_ids"] == [42, 43]
+
+    # Delete audio
+    del_audio_resp = api_client.delete(
+        f"/api/v1/posts/{post_id}/audio",
+        headers={"X-User": "@vovakiriliuk"},
+    )
+    assert del_audio_resp.status_code == 200
+    assert "audio_filename" not in del_audio_resp.json()["metadata"]
+    assert api_client.get(f"/api/v1/posts/{post_id}/audio").status_code == 404
+
+
+def test_post_photo_with_text_and_audio_in_next_message(api_client: TestClient):
+    create_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Пост із фото та треком",
+            "content": "Фото йде разом із текстом, а трек — наступним повідомленням.",
+            "hashtags": ["#UAMusic"],
+        },
+        headers={"X-User": "@Kasen69"},
+    )
+    assert create_resp.status_code == 201
+    post_id = create_resp.json()["id"]
+
+    # Reject invalid photo format
+    bad_img = api_client.post(
+        f"/api/v1/posts/{post_id}/image",
+        files={"file": ("notes.txt", b"not-an-image", "text/plain")},
+    )
+    assert bad_img.status_code == 400
+
+    # Upload photo
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 300), (120, 60, 200)).save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+
+    img_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/image",
+        files={"file": ("cover.png", img_bytes, "image/png")},
+        headers={"X-User": "@Kasen69"},
+    )
+    assert img_resp.status_code == 200
+    assert img_resp.json()["metadata"]["image_filename"] == "cover.png"
+
+    # Stream photo
+    get_img = api_client.get(f"/api/v1/posts/{post_id}/image")
+    assert get_img.status_code == 200
+    assert get_img.content == img_bytes
+
+    # Attach audio too
+    aud_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/audio",
+        files={"file": ("track.mp3", b"ID3fake-mp3-bytes", "audio/mpeg")},
+        headers={"X-User": "@Kasen69"},
+    )
+    assert aud_resp.status_code == 200
+
+    # Publish: photo+text in message 1, audio in message 2
+    pub_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/publish",
+        json={"target": "channel"},
+        headers={"X-User": "@Kasen69"},
+    )
+    assert pub_resp.status_code == 200
+    body = pub_resp.json()
+    assert body["has_image"] is True
+    assert body["has_audio"] is True
+    assert body["telegram_message_ids"] == [42, 43]
+
+    # Delete photo
+    del_img = api_client.delete(f"/api/v1/posts/{post_id}/image", headers={"X-User": "@Kasen69"})
+    assert del_img.status_code == 200
+    assert "image_stored_name" not in del_img.json()["metadata"]
+    assert api_client.get(f"/api/v1/posts/{post_id}/image").status_code == 404
+
+
+def test_logs_endpoint_records_user_action_time_and_clear(api_client: TestClient):
+    api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Лог-тест",
+            "content": "Перевірка журналу дій.",
+            "hashtags": ["#Test"],
+        },
+        headers={"X-User": "@Kasen69"},
+    )
+
+    logs_resp = api_client.get("/api/v1/logs", params={"user": "@Kasen69"})
+    assert logs_resp.status_code == 200
+    entries = logs_resp.json()
+    assert len(entries) >= 1
+    assert entries[0]["user"] == "@Kasen69"
+    assert entries[0]["action"] == "post.created"
+    assert entries[0]["timestamp"]
+
+    clear_resp = api_client.delete("/api/v1/logs", headers={"X-User": "@Kasen69"})
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["cleared"] >= 1

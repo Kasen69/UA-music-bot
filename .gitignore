@@ -25,5 +25,7 @@ build/
 # Local media assets & OS files
 Materials/
 materials/
+backend/shared/data/media/
+backend/shared/data/logs.json
 .DS_Store
 Thumbs.db

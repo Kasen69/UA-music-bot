@@ -17,6 +17,35 @@ class PostSource(str, Enum):
     IMAGE = "image"
 
 
+class LogLevel(str, Enum):
+    INFO = "info"
+    SUCCESS = "success"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class LogCategory(str, Enum):
+    POST = "post"
+    AI = "ai"
+    TELEGRAM = "telegram"
+    AUDIO = "audio"
+    SYSTEM = "system"
+
+
+class LogEntry(BaseModel):
+    """Represents an operational log entry displayed in the dashboard Logs tab."""
+
+    id: str = Field(..., description="Unique log identifier")
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    user: str = Field(default="Web UI", description="User or system actor who performed the action")
+    level: LogLevel = Field(default=LogLevel.INFO)
+    category: LogCategory = Field(default=LogCategory.SYSTEM)
+    action: str = Field(..., description="Short action key, e.g. post.published")
+    message: str = Field(..., description="Human-readable log summary")
+    post_id: Optional[str] = Field(None, description="Related post ID, if applicable")
+    details: Dict[str, Any] = Field(default_factory=dict, description="Structured metadata")
+
+
 class PostItem(BaseModel):
     """Represents a generated song/image post item."""
 

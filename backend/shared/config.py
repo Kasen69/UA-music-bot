@@ -22,9 +22,17 @@ CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-# Shared storage file path
+# Shared storage file paths
 _custom_storage = os.getenv("STORAGE_FILE")
 STORAGE_FILE = Path(_custom_storage) if _custom_storage else (SHARED_DIR / "data" / "posts.json")
+
+_custom_logs = os.getenv("LOGS_FILE")
+LOGS_FILE = Path(_custom_logs) if _custom_logs else (SHARED_DIR / "data" / "logs.json")
+
+_custom_media = os.getenv("MEDIA_DIR")
+MEDIA_DIR = Path(_custom_media) if _custom_media else (SHARED_DIR / "data" / "media")
+MAX_AUDIO_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB Telegram Bot API limit
+MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB Telegram Bot API sendPhoto limit
 
 # FastAPI settings
 API_HOST = os.getenv("API_HOST", "0.0.0.0")

@@ -4,8 +4,22 @@ from mutagen.id3 import ID3, ID3NoHeaderError, APIC
 from mutagen.mp3 import MP3
 
 
+ALLOWED_AUDIO_EXTENSIONS = {
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".m4a",
+    ".aac",
+}
+
+
 def is_mp3(filename: str) -> bool:
     return Path(filename).suffix.lower() == ".mp3"
+
+
+def is_audio(filename: str) -> bool:
+    return Path(filename).suffix.lower() in ALLOWED_AUDIO_EXTENSIONS
 
 
 def is_image(filename: str) -> bool:

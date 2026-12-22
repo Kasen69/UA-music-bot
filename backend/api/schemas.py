@@ -64,8 +64,23 @@ class PostPublishResponse(BaseModel):
     message: str
     post: PostItem
     telegram_message_id: int
+    telegram_message_ids: List[int] = Field(default_factory=list)
     chat_id: str
     target: str
+    has_image: bool = False
+    has_audio: bool = False
+
+
+class TelegramSyncResponse(BaseModel):
+    checked: int
+    reverted_count: int
+    reverted_ids: List[str] = Field(default_factory=list)
+    posts: List[PostItem] = Field(default_factory=list)
+
+
+class LogClearResponse(BaseModel):
+    message: str
+    cleared: int
 
 
 class TelegramStatusResponse(BaseModel):

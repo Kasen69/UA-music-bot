@@ -12,17 +12,20 @@ import {
   NSpin,
   NTag,
 } from 'naive-ui'
+import { getPostImageUrl } from '../api/client'
 import type { PostItem, PostStatus } from '../types/post'
 
 const props = defineProps<{
   posts: PostItem[]
   loading: boolean
+  syncing: boolean
   busyPostId: string | null
   channelUsername: string
 }>()
 
 const emit = defineEmits<{
   (e: 'refresh'): void
+  (e: 'sync-telegram'): void
   (e: 'edit', post: PostItem): void
   (e: 'approve', postId: string): void
   (e: 'publish', postId: string, target: 'channel' | 'manager'): void
@@ -97,6 +100,17 @@ function formatDate(iso: string): string {
     return iso
   }
 }
+
+function audioFilename(post: PostItem): string | null {
+  const name = post.metadata?.audio_filename
+  return typeof name === 'string' && name.trim() ? name : null
+}
+
+function imageFilename(post: PostItem): string | null {
+  if (!post.metadata?.image_stored_name) return null
+  const name = post.metadata.image_filename
+  return typeof name === 'string' && name.trim() ? name : 'photo.jpg'
+}
 </script>
 
 <template>
@@ -118,6 +132,12 @@ function formatDate(iso: string): string {
           placeholder="Search posts..."
           class="w-full md:w-72"
         />
+        <NButton size="small" secondary :loading="syncing" @click="emit('sync-telegram')">
+          <template #icon>
+            <i class="fa-brands fa-telegram" />
+          </template>
+          Sync TG
+        </NButton>
         <NButton size="small" secondary :loading="loading" @click="emit('refresh')">
           <template #icon>
             <i class="fa-solid fa-rotate" />
@@ -162,7 +182,30 @@ function formatDate(iso: string): string {
           <div class="space-y-3">
             <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
               <NTag size="tiny" bordered>{{ sourceLabel(post.source_type) }}</NTag>
+              <NTag v-if="imageFilename(post)" size="tiny" type="info" :bordered="false">
+                <template #icon>
+                  <i class="fa-solid fa-image" />
+                </template>
+                {{ imageFilename(post) }}
+              </NTag>
+              <NTag v-if="audioFilename(post)" size="tiny" type="success" :bordered="false">
+                <template #icon>
+                  <i class="fa-solid fa-music" />
+                </template>
+                {{ audioFilename(post) }}
+              </NTag>
               <span>{{ formatDate(post.updated_at || post.created_at) }}</span>
+            </div>
+
+            <div
+              v-if="imageFilename(post)"
+              class="rounded-md overflow-hidden border border-neutral-700/30"
+            >
+              <img
+                :src="getPostImageUrl(post.id, post.updated_at)"
+                :alt="post.title"
+                style="max-height: 180px; width: 100%; object-fit: cover;"
+              />
             </div>
 
             <p class="whitespace-pre-line text-sm leading-relaxed line-clamp-6">

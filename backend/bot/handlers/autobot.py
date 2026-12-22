@@ -14,7 +14,8 @@ from aiogram import Router, F
 from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.types import Message
 
-from shared.models import PostStatus
+from shared.logs import LogStorage
+from shared.models import LogCategory, LogLevel, PostStatus
 from shared.services.post_generator import PostGeneratorService
 from shared.memory import free_memory
 
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 router = Router(name="autobot")
 
 _service: PostGeneratorService | None = None
+_log_storage: LogStorage | None = None
 
 
 def get_service() -> PostGeneratorService:
@@ -29,6 +31,22 @@ def get_service() -> PostGeneratorService:
     if _service is None:
         _service = PostGeneratorService()
     return _service
+
+
+def get_logs() -> LogStorage:
+    global _log_storage
+    if _log_storage is None:
+        _log_storage = LogStorage()
+    return _log_storage
+
+
+def _tg_actor(message: Message) -> str:
+    user = message.from_user
+    if not user:
+        return "Telegram Bot"
+    if user.username:
+        return f"@{user.username}"
+    return user.full_name or f"TG:{user.id}"
 
 
 @router.message(Command("help"))
@@ -78,6 +96,15 @@ async def song_command(message: Message, command: CommandObject):
     try:
         service = get_service()
         post = await asyncio.to_thread(service.create_post_from_song, query)
+        get_logs().add(
+            action="bot.generate_song",
+            message=f'Бот згенерував пост "{post.title}"',
+            user=_tg_actor(message),
+            level=LogLevel.SUCCESS,
+            category=LogCategory.AI,
+            post_id=post.id,
+            details={"query": query},
+        )
 
         tags = " ".join(f"#{t.lstrip('#')}" for t in post.hashtags) if post.hashtags else ""
         escaped_title = html.escape(post.title or "Огляд пісні")
@@ -126,6 +153,14 @@ async def image_to_post_handler(message: Message):
 
         service = get_service()
         post = await asyncio.to_thread(service.create_post_from_image, str(temp_path), prompt)
+        get_logs().add(
+            action="bot.generate_image",
+            message=f'Бот згенерував пост із фото "{post.title}"',
+            user=_tg_actor(message),
+            level=LogLevel.SUCCESS,
+            category=LogCategory.AI,
+            post_id=post.id,
+        )
 
         tags = " ".join(f"#{t.lstrip('#')}" for t in post.hashtags) if post.hashtags else ""
         escaped_title = html.escape(post.title or "Огляд зображення")
@@ -240,6 +275,15 @@ async def edit_command(message: Message, command: CommandObject):
             await message.answer(f"❌ Пост <code>{html.escape(post_id)}</code> не знайдено.", parse_mode="HTML")
             return
 
+        get_logs().add(
+            action="bot.edit_post",
+            message=f'Бот оновив текст поста "{updated.title}"',
+            user=_tg_actor(message),
+            level=LogLevel.INFO,
+            category=LogCategory.POST,
+            post_id=updated.id,
+        )
+
         await message.answer(
             f"✅ <b>Текст поста <code>{html.escape(post_id)}</code> успішно оновлено!</b>",
             parse_mode="HTML",
@@ -264,6 +308,15 @@ async def approve_command(message: Message, command: CommandObject):
             await message.answer(f"❌ Пост <code>{html.escape(post_id)}</code> не знайдено.", parse_mode="HTML")
             return
 
+        get_logs().add(
+            action="bot.approve_post",
+            message=f'Бот затвердив пост "{updated.title}"',
+            user=_tg_actor(message),
+            level=LogLevel.SUCCESS,
+            category=LogCategory.POST,
+            post_id=updated.id,
+        )
+
         await message.answer(
             f"🎉 <b>Пост <code>{html.escape(post_id)}</code> успішно затверджено (APPROVED)!</b>",
             parse_mode="HTML",
@@ -284,6 +337,14 @@ async def delete_command(message: Message, command: CommandObject):
     try:
         service = get_service()
         if service.delete_post(post_id):
+            get_logs().add(
+                action="bot.delete_post",
+                message=f"Бот видалив пост {post_id}",
+                user=_tg_actor(message),
+                level=LogLevel.WARNING,
+                category=LogCategory.POST,
+                post_id=post_id,
+            )
             await message.answer(
                 f"🗑 <b>Пост <code>{html.escape(post_id)}</code> видалено з бази.</b>",
                 parse_mode="HTML",
