@@ -1,9 +1,7 @@
-"""Pydantic request and response schemas for the UA Music API."""
-
-from typing import List, Optional
+from typing import List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
-from shared.models import PostSource, PostStatus
+from shared.models import PostItem, PostSource, PostStatus
 
 
 class HealthResponse(BaseModel):
@@ -24,6 +22,7 @@ class PostCreateRequest(BaseModel):
 class PostUpdateRequest(BaseModel):
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     content: Optional[str] = Field(None, min_length=1)
+    hashtags: Optional[List[str]] = None
     status: Optional[PostStatus] = None
     review_notes: Optional[str] = None
 
@@ -48,3 +47,32 @@ class SongGenerateRequest(BaseModel):
 class MessageResponse(BaseModel):
     message: str
     id: Optional[str] = None
+
+
+class PostPublishRequest(BaseModel):
+    target: Literal["channel", "manager"] = Field(
+        default="channel",
+        description="Publish to configured Telegram channel or send preview to manager",
+    )
+    chat_id: Optional[Union[str, int]] = Field(
+        None,
+        description="Optional override chat_id or @username",
+    )
+
+
+class PostPublishResponse(BaseModel):
+    message: str
+    post: PostItem
+    telegram_message_id: int
+    chat_id: str
+    target: str
+
+
+class TelegramStatusResponse(BaseModel):
+    bot_configured: bool
+    channel_username: str
+    manager_id: int
+    connected: bool
+    bot_username: Optional[str] = None
+    bot_name: Optional[str] = None
+    error: Optional[str] = None

@@ -1,5 +1,3 @@
-"""JSON-based persistent storage for posts with review and edit support."""
-
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -72,6 +70,7 @@ class PostStorage:
         post_id: str,
         new_content: Optional[str] = None,
         new_title: Optional[str] = None,
+        new_hashtags: Optional[List[str]] = None,
         new_status: Optional[PostStatus] = None,
         review_notes: Optional[str] = None,
     ) -> Optional[PostItem]:
@@ -83,6 +82,7 @@ class PostStorage:
         post.update_content(
             new_content=new_content,
             new_title=new_title,
+            new_hashtags=new_hashtags,
             new_status=new_status,
             notes=review_notes,
         )

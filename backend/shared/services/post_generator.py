@@ -1,5 +1,3 @@
-"""Orchestrator service connecting YouTube extraction, Gemini AI, and Post Storage."""
-
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -137,14 +135,16 @@ class PostGeneratorService:
         post_id: str,
         new_content: Optional[str] = None,
         new_title: Optional[str] = None,
+        new_hashtags: Optional[List[str]] = None,
         new_status: Optional[PostStatus] = None,
         review_notes: Optional[str] = None,
     ) -> Optional[PostItem]:
-        """Edit post text, title, or review status."""
+        """Edit post text, title, hashtags, or review status."""
         return self.storage.update(
             post_id=post_id,
             new_content=new_content,
             new_title=new_title,
+            new_hashtags=new_hashtags,
             new_status=new_status,
             review_notes=review_notes,
         )

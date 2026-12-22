@@ -1,5 +1,3 @@
-"""Posts CRUD and AI generation endpoints."""
-
 import asyncio
 import os
 import tempfile
@@ -8,11 +6,13 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
-from api.dependencies import get_post_service
+from api.dependencies import get_post_service, get_telegram_service
 from api.schemas import (
     MessageResponse,
     PostApproveRequest,
     PostCreateRequest,
+    PostPublishRequest,
+    PostPublishResponse,
     PostUpdateRequest,
     SongGenerateRequest,
 )
@@ -20,6 +20,7 @@ from shared.memory import free_memory
 from shared.models import PostItem, PostStatus
 from shared.services.music import is_image
 from shared.services.post_generator import PostGeneratorService
+from shared.services.telegram_service import TelegramService
 
 router = APIRouter(prefix="/api/v1/posts", tags=["posts"])
 
@@ -138,6 +139,7 @@ async def update_post(
         post_id=post_id,
         new_content=payload.content,
         new_title=payload.title,
+        new_hashtags=payload.hashtags,
         new_status=payload.status,
         review_notes=payload.review_notes,
     )
@@ -158,6 +160,48 @@ async def approve_post(
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
     return updated
+
+
+@router.post("/{post_id}/publish", response_model=PostPublishResponse)
+async def publish_post(
+    post_id: str,
+    payload: Optional[PostPublishRequest] = None,
+    service: PostGeneratorService = Depends(get_post_service),
+    tg_service: TelegramService = Depends(get_telegram_service),
+) -> PostPublishResponse:
+    """Publish a post to the configured Telegram channel or send a preview to the manager."""
+    post = service.get_post(post_id)
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    req = payload or PostPublishRequest()
+    try:
+        result = await tg_service.publish_post(
+            post=post,
+            target=req.target,
+            chat_id=req.chat_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to send post to Telegram: {exc}",
+        ) from exc
+
+    if req.target == "channel":
+        post.metadata["telegram_message_id"] = result["telegram_message_id"]
+        post.metadata["telegram_chat_id"] = result["chat_id"]
+        post.update_content(new_status=PostStatus.PUBLISHED)
+        post = service.storage.save(post)
+
+    return PostPublishResponse(
+        message=f"Post sent to {result['chat_id']}",
+        post=post,
+        telegram_message_id=result["telegram_message_id"],
+        chat_id=result["chat_id"],
+        target=result["target"],
+    )
 
 
 @router.delete("/{post_id}", response_model=MessageResponse)

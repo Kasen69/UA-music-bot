@@ -6,8 +6,9 @@ from typing import Any, Dict, Optional
 import pytest
 from fastapi.testclient import TestClient
 
-from api.dependencies import get_post_service
+from api.dependencies import get_post_service, get_telegram_service
 from api.main import create_app
+from shared.models import PostItem
 from shared.services.post_generator import PostGeneratorService
 from shared.services.youtube_service import YouTubeService
 from shared.storage import PostStorage
@@ -72,10 +73,47 @@ def post_service(temp_storage: PostStorage) -> PostGeneratorService:
     )
 
 
+class FakeTelegramService:
+    """Deterministic stub avoiding external Telegram Bot API calls."""
+
+    async def get_status(self) -> Dict[str, Any]:
+        return {
+            "bot_configured": True,
+            "channel_username": "@uaoldmusic",
+            "manager_id": 879144294,
+            "connected": True,
+            "bot_username": "@ua_music_test_bot",
+            "bot_name": "UA Music Test Bot",
+            "error": None,
+        }
+
+    async def publish_post(
+        self,
+        post: PostItem,
+        target: str = "channel",
+        chat_id: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        dest = chat_id or ("@uaoldmusic" if target == "channel" else "879144294")
+        return {
+            "telegram_message_id": 42,
+            "chat_id": str(dest),
+            "target": target,
+        }
+
+
 @pytest.fixture
-def api_client(post_service: PostGeneratorService) -> TestClient:
+def telegram_service() -> FakeTelegramService:
+    return FakeTelegramService()
+
+
+@pytest.fixture
+def api_client(
+    post_service: PostGeneratorService,
+    telegram_service: FakeTelegramService,
+) -> TestClient:
     app = create_app()
     app.dependency_overrides[get_post_service] = lambda: post_service
+    app.dependency_overrides[get_telegram_service] = lambda: telegram_service
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()

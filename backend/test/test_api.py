@@ -132,4 +132,50 @@ def test_missing_post_returns_404(api_client: TestClient):
     assert api_client.get("/api/v1/posts/nonexistent").status_code == 404
     assert api_client.patch("/api/v1/posts/nonexistent", json={"title": "x"}).status_code == 404
     assert api_client.post("/api/v1/posts/nonexistent/approve").status_code == 404
+    assert api_client.post("/api/v1/posts/nonexistent/publish").status_code == 404
     assert api_client.delete("/api/v1/posts/nonexistent").status_code == 404
+
+
+def test_telegram_status_and_publish(api_client: TestClient):
+    status_resp = api_client.get("/api/v1/telegram/status")
+    assert status_resp.status_code == 200
+    status_data = status_resp.json()
+    assert status_data["connected"] is True
+    assert status_data["channel_username"] == "@uaoldmusic"
+
+    create_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Тестовий пост для каналу",
+            "content": "Текст поста для публікації в Telegram.",
+            "hashtags": ["#UAMusic"],
+        },
+    )
+    assert create_resp.status_code == 201
+    post_id = create_resp.json()["id"]
+
+    # Update hashtags as well
+    patch_resp = api_client.patch(
+        f"/api/v1/posts/{post_id}",
+        json={"hashtags": ["#UAMusic", "#Test"]},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["hashtags"] == ["#UAMusic", "#Test"]
+
+    # Send preview to manager (stays draft)
+    mgr_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/publish",
+        json={"target": "manager"},
+    )
+    assert mgr_resp.status_code == 200
+    assert mgr_resp.json()["post"]["status"] == "draft"
+    assert mgr_resp.json()["telegram_message_id"] == 42
+
+    # Publish to channel (updates status to published)
+    pub_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/publish",
+        json={"target": "channel"},
+    )
+    assert pub_resp.status_code == 200
+    assert pub_resp.json()["post"]["status"] == "published"
+    assert pub_resp.json()["chat_id"] == "@uaoldmusic"
