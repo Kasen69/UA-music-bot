@@ -18,7 +18,9 @@ backend/
 │   ├── schemas.py              # Pydantic-схеми запитів/відповідей
 │   └── routes/
 │       ├── health.py           # GET /, GET /health
-│       └── posts.py            # CRUD /api/v1/posts та AI-генерація
+│       ├── posts.py            # CRUD /api/v1/posts, AI-генерація, фото/аудіо, публікація та sync із Telegram
+│       ├── telegram.py         # GET /api/v1/telegram/status
+│       └── logs.py             # GET / DELETE /api/v1/logs
 ├── bot/                        # Telegram-бот та CLI
 │   ├── bot.py                  # Головна точка входу бота
 │   ├── states.py               # FSM-стани Aiogram
@@ -29,12 +31,15 @@ backend/
 │   └── services/               # Bot-специфічні сервіси (files, team_service)
 ├── shared/                     # Спільні модулі для всього backend
 │   ├── config.py               # Єдина конфігурація (backend/.env)
-│   ├── models.py               # Pydantic-моделі (PostItem, PostStatus, PostSource)
-│   ├── storage.py              # JSON-сховище (PostStorage)
+│   ├── models.py               # Pydantic-моделі (PostItem, LogEntry, PostStatus, PostSource)
+│   ├── storage.py              # JSON-сховище постів (PostStorage)
+│   ├── logs.py                 # JSON-сховище логів (LogStorage)
 │   ├── memory.py               # Очищення пам'яті (gc + malloc_trim)
 │   ├── data/
-│   │   └── posts.json          # Спільна база постів
-│   └── services/               # Спільні сервіси (gemini, youtube, post_generator, music)
+│   │   ├── posts.json          # Спільна база постів
+│   │   ├── logs.json           # Історія дій (ігнорується Git)
+│   │   └── media/              # Завантажені фото та аудіофайли (ігнорується Git)
+│   └── services/               # Спільні сервіси (gemini, youtube, post_generator, music, telegram_service)
 ├── test/                       # Набір тестів (pytest)
 │   ├── conftest.py
 │   ├── test_api.py
