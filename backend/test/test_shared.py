@@ -6,7 +6,14 @@ from PIL import Image
 from shared.memory import free_memory
 from shared.models import PostItem, PostSource, PostStatus
 from shared.services.gemini_service import GeminiService
-from shared.services.music import is_image, is_mp3, prepare_cover_images
+from shared.services.music import (
+    extract_metadata,
+    has_embedded_cover,
+    is_image,
+    is_mp3,
+    prepare_cover_images,
+    update_mp3_metadata,
+)
 from shared.services.youtube_service import YouTubeService
 from shared.storage import PostStorage
 
@@ -101,6 +108,26 @@ def test_gemini_parse_structured_post():
     assert parsed_plain["title"] == "Заголовок поста"
     assert "#Rock" in parsed_plain["hashtags"]
     assert "#Ukraine" in parsed_plain["hashtags"]
+
+
+def test_update_mp3_metadata_sets_title_performer_and_cover(tmp_path: Path):
+    mp3_file = tmp_path / "sample.mp3"
+    mp3_file.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * 512)
+
+    cover_jpg = tmp_path / "cover.jpg"
+    Image.new("RGB", (300, 300), (80, 120, 200)).save(cover_jpg, format="JPEG")
+
+    update_mp3_metadata(
+        mp3_path=mp3_file,
+        title="Обійми",
+        performer="Океан Ельзи",
+        jpeg_cover_path=cover_jpg,
+    )
+
+    title, performer = extract_metadata(mp3_file)
+    assert title == "Обійми"
+    assert performer == "Океан Ельзи"
+    assert has_embedded_cover(mp3_file) is True
 
 
 def test_free_memory_runs_safely():

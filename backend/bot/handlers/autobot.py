@@ -66,8 +66,8 @@ async def help_command(message: Message):
         "• <code>/edit &lt;id&gt; &lt;новий текст&gt;</code> — змінити текст посту\n"
         "• <code>/approve &lt;id&gt;</code> — затвердити пост (статус APPROVED)\n"
         "• <code>/delete &lt;id&gt;</code> — видалити пост із бази\n\n"
-        "🎧 <b>Робота з аудіо:</b>\n"
-        "• Надішліть <b>MP3</b> для зміни його обкладинки\n"
+        "🎧 <b>Метадані MP3:</b>\n"
+        "• <code>/mp3</code> (або <code>/meta</code>) — змінити назву, автора та обкладинку MP3\n"
         "• <code>/cancel</code> — скинути поточний стан"
     )
     await message.answer(text, parse_mode="HTML")

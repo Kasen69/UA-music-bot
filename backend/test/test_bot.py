@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from bot.bot import create_dispatcher
 from bot.handlers.channel import is_music_post
+from bot.handlers.music import _build_output_filename
 from bot.handlers.team import _has_access
 from bot.services.team_service import build_announcement_messages
 from bot.states import MusicState
@@ -18,7 +19,26 @@ def test_dispatcher_includes_all_routers():
 
 def test_music_fsm_states_defined():
     assert MusicState.waiting_for_mp3 is not None
+    assert MusicState.editing_metadata is not None
+    assert MusicState.waiting_for_title is not None
+    assert MusicState.waiting_for_performer is not None
     assert MusicState.waiting_for_cover is not None
+
+
+def test_mp3_output_filename_builder():
+    assert _build_output_filename({"filename": "raw.mp3", "changed_title": False, "changed_performer": False}) == "raw.mp3"
+    assert (
+        _build_output_filename(
+            {
+                "filename": "raw.mp3",
+                "title": "Вулиця Схід",
+                "performer": "ДК Енергетик",
+                "changed_title": True,
+                "changed_performer": True,
+            }
+        )
+        == "ДК Енергетик - Вулиця Схід.mp3"
+    )
 
 
 def test_team_announcement_builder_chunks_and_escapes():

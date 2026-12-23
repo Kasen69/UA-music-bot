@@ -145,6 +145,40 @@ const DashboardShell = defineComponent({
       () => telegramStatus.value?.channel_username || '@testautobotua',
     )
 
+    const tabMeta = computed<Record<TabKey, { title: string; subtitle: string }>>(() => ({
+      posts: {
+        title: 'All Posts',
+        subtitle: `Manage drafts, approved posts, and live publications for ${channelUsername.value}`,
+      },
+      create: {
+        title: 'Create Post',
+        subtitle: 'Write a post with multi-photo album and next-message music track (draft auto-saved)',
+      },
+      ai: {
+        title: 'Create with AI',
+        subtitle: 'Generate Ukrainian music posts from YouTube tracks or album artwork using Gemini AI',
+      },
+      music: {
+        title: 'Music Post',
+        subtitle: 'Update an existing draft or compose a full music release post with photo album and audio',
+      },
+      telegram: {
+        title: 'Telegram Bot',
+        subtitle: `Bot status, channel sync, and ready-to-publish queue for ${channelUsername.value}`,
+      },
+      logs: {
+        title: 'Activity Logs',
+        subtitle: 'Audit history of all team actions across Web Studio, Telegram Bot, and auto-sync',
+      },
+      team: {
+        title: currentUser.value?.role === 'admin' ? 'Team & Access' : 'My Account',
+        subtitle:
+          currentUser.value?.role === 'admin'
+            ? 'Manage team logins, roles, passwords, and your own account'
+            : 'View your profile and update your password',
+      },
+    }))
+
     const menuOptions = computed<MenuOption[]>(() => [
       {
         label: `All Posts (${posts.value.length})`,
@@ -841,7 +875,11 @@ const DashboardShell = defineComponent({
                     h(LoginView, {
                       loading: loginLoading.value,
                       error: loginError.value,
+                      isDark: isDark.value,
                       onSubmit: handleLogin,
+                      onToggleTheme: () => {
+                        isDark.value = !isDark.value
+                      },
                     }),
                 },
               )
@@ -876,9 +914,22 @@ const DashboardShell = defineComponent({
                               'div',
                               { class: 'px-4 flex items-center gap-2.5' },
                               [
-                                h('i', { class: 'fa-solid fa-headphones text-lg shrink-0' }),
+                                h('div', { class: 'brand-badge' }, [
+                                  h('i', { class: 'fa-solid fa-headphones' }),
+                                ]),
                                 !collapsed.value
-                                  ? h('span', { class: 'text-base font-bold truncate' }, 'UA Music')
+                                  ? h('div', { class: 'min-w-0' }, [
+                                      h(
+                                        'div',
+                                        { class: 'text-base font-bold truncate leading-snug' },
+                                        'UA Music',
+                                      ),
+                                      h(
+                                        'div',
+                                        { class: 'text-[11px] opacity-65 truncate' },
+                                        channelUsername.value,
+                                      ),
+                                    ])
                                   : null,
                               ],
                             ),
@@ -1010,11 +1061,58 @@ const DashboardShell = defineComponent({
                   h(
                     NLayoutContent,
                     {
-                      contentStyle: 'padding: 24px;',
+                      contentStyle: 'padding: 24px 28px;',
                     },
                     {
                       default: () => [
-                        h('div', { class: 'max-w-6xl mx-auto' }, [renderActiveView()]),
+                        h('div', { class: 'max-w-6xl mx-auto' }, [
+                          h('div', { class: 'page-header' }, [
+                            h('div', { class: 'space-y-1 min-w-0' }, [
+                              h(
+                                'h1',
+                                {
+                                  class: 'text-xl font-bold tracking-tight',
+                                  style: 'margin: 0;',
+                                },
+                                tabMeta.value[activeTab.value].title,
+                              ),
+                              h(
+                                'p',
+                                {
+                                  class: 'text-xs opacity-70',
+                                  style: 'margin: 0;',
+                                },
+                                tabMeta.value[activeTab.value].subtitle,
+                              ),
+                            ]),
+                            h(
+                              NSpace,
+                              { size: 'small', align: 'center' },
+                              {
+                                default: () => [
+                                  h(
+                                    NTag,
+                                    { size: 'small', bordered: false, type: 'info' },
+                                    { default: () => channelUsername.value },
+                                  ),
+                                  h(
+                                    NTag,
+                                    {
+                                      size: 'small',
+                                      bordered: false,
+                                      type: apiOnline.value ? 'success' : 'error',
+                                    },
+                                    {
+                                      default: () =>
+                                        apiOnline.value ? 'API Online' : 'API Offline',
+                                    },
+                                  ),
+                                ],
+                              },
+                            ),
+                          ]),
+                          renderActiveView(),
+                        ]),
                         h(EditPostModal, {
                           show: showEditModal.value,
                           post: editingPost.value,

@@ -1,6 +1,7 @@
 from pathlib import Path
+from typing import Optional
 from PIL import Image
-from mutagen.id3 import ID3, ID3NoHeaderError, APIC
+from mutagen.id3 import ID3, ID3NoHeaderError, APIC, TIT2, TPE1
 from mutagen.mp3 import MP3
 
 
@@ -50,6 +51,15 @@ def extract_metadata(mp3_path: Path) -> tuple[str | None, str | None]:
         return None, None
 
 
+def has_embedded_cover(mp3_path: Path) -> bool:
+    """Перевіряє, чи є вбудована обкладинка (APIC) у MP3-файлі."""
+    try:
+        tags = ID3(mp3_path)
+        return bool(tags.getall("APIC"))
+    except Exception:
+        return False
+
+
 def prepare_cover_images(source_path: Path, temp_dir: Path) -> tuple[Path, Path]:
     """
     Конвертує зображення у JPEG та створює два файли:
@@ -82,6 +92,47 @@ def prepare_cover_images(source_path: Path, temp_dir: Path) -> tuple[Path, Path]
     return embedded_path, thumb_path
 
 
+def update_mp3_metadata(
+    mp3_path: Path,
+    title: Optional[str] = None,
+    performer: Optional[str] = None,
+    jpeg_cover_path: Optional[Path] = None,
+) -> None:
+    """
+    Оновлює вибрані ID3v2.3 метадані MP3-файлу (назву TIT2, автора TPE1 та/або обкладинку APIC),
+    не зачіпаючи поля, які не передано.
+    """
+    try:
+        tags = ID3(mp3_path)
+    except ID3NoHeaderError:
+        tags = ID3()
+
+    if title is not None:
+        tags.delall("TIT2")
+        tags.add(TIT2(encoding=3, text=title))
+
+    if performer is not None:
+        tags.delall("TPE1")
+        tags.add(TPE1(encoding=3, text=performer))
+
+    if jpeg_cover_path is not None:
+        tags.delall("APIC")
+        tags.add(
+            APIC(
+                encoding=3,
+                mime="image/jpeg",
+                type=3,
+                desc="Cover",
+                data=jpeg_cover_path.read_bytes(),
+            )
+        )
+
+    tags.save(
+        mp3_path,
+        v2_version=3,
+    )
+
+
 def replace_cover(
     mp3_path: Path,
     jpeg_cover_path: Path,
@@ -90,24 +141,4 @@ def replace_cover(
     Замінює виключно обкладинку MP3 (ID3v2.3, JPEG),
     не зачіпаючи інші текстові метадані.
     """
-    try:
-        tags = ID3(mp3_path)
-    except ID3NoHeaderError:
-        tags = ID3()
-
-    tags.delall("APIC")
-
-    tags.add(
-        APIC(
-            encoding=3,
-            mime="image/jpeg",
-            type=3,
-            desc="Cover",
-            data=jpeg_cover_path.read_bytes(),
-        )
-    )
-
-    tags.save(
-        mp3_path,
-        v2_version=3,
-    )
+    update_mp3_metadata(mp3_path=mp3_path, jpeg_cover_path=jpeg_cover_path)
