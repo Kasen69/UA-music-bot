@@ -41,6 +41,7 @@ const categoryOptions = [
   { label: 'Post', value: 'post' },
   { label: 'Audio', value: 'audio' },
   { label: 'AI', value: 'ai' },
+  { label: 'Auth', value: 'auth' },
   { label: 'System', value: 'system' },
 ]
 

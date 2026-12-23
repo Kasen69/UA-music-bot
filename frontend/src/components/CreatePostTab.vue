@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   NAlert,
   NButton,
@@ -7,6 +7,8 @@ import {
   NDynamicTags,
   NForm,
   NFormItem,
+  NImage,
+  NImageGroup,
   NInput,
   NModal,
   NPopconfirm,
@@ -17,10 +19,26 @@ import {
   NTag,
   NUpload,
   NUploadDragger,
+  useMessage,
   type UploadFileInfo,
-  type UploadInst,
 } from 'naive-ui'
 import type { PostCreatePayload, PostSource, PostStatus } from '../types/post'
+import {
+  clearCreatePostDraft,
+  clearCreatePostMediaCache,
+  createPostMediaCache,
+  defaultCreatePostDraft,
+  loadCreatePostDraft,
+  saveCreatePostDraft,
+} from '../utils/createPostDraft'
+
+const MAX_POST_IMAGES = 10
+
+interface LocalPhotoItem {
+  key: string
+  file: File
+  previewUrl: string
+}
 
 defineProps<{
   saving: boolean
@@ -29,33 +47,49 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'create', payload: PostCreatePayload, imageFile: File | null, audioFile: File | null): void
+  (e: 'create', payload: PostCreatePayload, imageFiles: File[], audioFile: File | null): void
   (
     e: 'create-and-publish',
     payload: PostCreatePayload,
-    imageFile: File | null,
+    imageFiles: File[],
     audioFile: File | null,
   ): void
   (e: 'generate-song', query: string, instructions?: string): void
   (e: 'generate-image', file: File, instructions?: string): void
 }>()
 
-const title = ref('')
-const content = ref('')
-const hashtags = ref<string[]>(['#UAMusic'])
-const sourceType = ref<PostSource>('song_text')
-const sourceRef = ref('')
-const status = ref<PostStatus>('draft')
+const message = useMessage()
 
-// Post photo attachment (published with text)
-const photoUploadRef = ref<UploadInst | null>(null)
-const postPhotoFile = ref<File | null>(null)
-const postPhotoPreviewUrl = ref<string | null>(null)
+// Hydrate draft from localStorage so switching tabs or reloading keeps everything entered
+const initialDraft = loadCreatePostDraft()
+const title = ref(initialDraft.title)
+const content = ref(initialDraft.content)
+const hashtags = ref<string[]>([...initialDraft.hashtags])
+const sourceType = ref<PostSource>(initialDraft.sourceType)
+const sourceRef = ref(initialDraft.sourceRef)
+const status = ref<PostStatus>(initialDraft.status)
 
-// Post music attachment (sent in the next message)
-const audioUploadRef = ref<UploadInst | null>(null)
-const postAudioFile = ref<File | null>(null)
-const postAudioPreviewUrl = ref<string | null>(null)
+function fileKey(file: File): string {
+  return `${file.name}_${file.size}_${file.lastModified}`
+}
+
+// Re-hydrate in-memory selected files when returning from another tab
+const postPhotoItems = ref<LocalPhotoItem[]>(
+  createPostMediaCache.photos.map((file) => ({
+    key: fileKey(file),
+    file,
+    previewUrl: URL.createObjectURL(file),
+  })),
+)
+
+const postAudioFile = ref<File | null>(createPostMediaCache.audio)
+const postAudioPreviewUrl = ref<string | null>(
+  createPostMediaCache.audio ? URL.createObjectURL(createPostMediaCache.audio) : null,
+)
+
+// Controlled empty file lists so NUpload accepts repeated drops/selections cleanly
+const emptyPhotoUploadList = ref<UploadFileInfo[]>([])
+const emptyAudioUploadList = ref<UploadFileInfo[]>([])
 
 // AI Modal state
 const showAiModal = ref(false)
@@ -87,32 +121,95 @@ const normalizedTags = computed(() =>
 
 const canSubmit = computed(() => Boolean(title.value.trim() && content.value.trim()))
 
+const hasDraftData = computed(
+  () =>
+    Boolean(title.value.trim()) ||
+    Boolean(content.value.trim()) ||
+    Boolean(sourceRef.value.trim()) ||
+    postPhotoItems.value.length > 0 ||
+    Boolean(postAudioFile.value),
+)
+
+// Auto-save form fields to localStorage on every change
+watch(
+  [title, content, hashtags, sourceType, sourceRef, status],
+  () => {
+    saveCreatePostDraft({
+      title: title.value,
+      content: content.value,
+      hashtags: [...hashtags.value],
+      sourceType: sourceType.value,
+      sourceRef: sourceRef.value,
+      status: status.value,
+    })
+  },
+  { deep: true },
+)
+
+function syncMediaCache() {
+  createPostMediaCache.photos = postPhotoItems.value.map((item) => item.file)
+  createPostMediaCache.audio = postAudioFile.value
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function clearPostPhotoPreview() {
-  if (postPhotoPreviewUrl.value) {
-    URL.revokeObjectURL(postPhotoPreviewUrl.value)
-    postPhotoPreviewUrl.value = null
+function handlePostPhotosChange(options: { file: UploadFileInfo; fileList: UploadFileInfo[] }) {
+  const candidates: File[] = []
+  if (options.file?.file) {
+    candidates.push(options.file.file)
   }
+  for (const entry of options.fileList) {
+    if (entry.file && !candidates.includes(entry.file)) {
+      candidates.push(entry.file)
+    }
+  }
+
+  let exceededLimit = false
+  for (const file of candidates) {
+    const key = fileKey(file)
+    if (postPhotoItems.value.some((item) => item.key === key)) {
+      continue
+    }
+    if (postPhotoItems.value.length >= MAX_POST_IMAGES) {
+      exceededLimit = true
+      break
+    }
+    postPhotoItems.value.push({
+      key,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    })
+  }
+
+  if (exceededLimit) {
+    message.warning(`Maximum ${MAX_POST_IMAGES} photos per post (Telegram album limit)`)
+  }
+
+  emptyPhotoUploadList.value = []
+  syncMediaCache()
 }
 
-function handlePostPhotoChange(options: { fileList: UploadFileInfo[] }) {
-  clearPostPhotoPreview()
-  const first = options.fileList[0]?.file || null
-  postPhotoFile.value = first
-  if (first) {
-    postPhotoPreviewUrl.value = URL.createObjectURL(first)
+function removePostPhoto(key: string) {
+  const idx = postPhotoItems.value.findIndex((item) => item.key === key)
+  if (idx === -1) return
+  const [removed] = postPhotoItems.value.splice(idx, 1)
+  if (removed) {
+    URL.revokeObjectURL(removed.previewUrl)
   }
+  syncMediaCache()
 }
 
-function clearPostPhoto() {
-  clearPostPhotoPreview()
-  postPhotoFile.value = null
-  photoUploadRef.value?.clear()
+function clearAllPostPhotos() {
+  for (const item of postPhotoItems.value) {
+    URL.revokeObjectURL(item.previewUrl)
+  }
+  postPhotoItems.value = []
+  emptyPhotoUploadList.value = []
+  syncMediaCache()
 }
 
 function clearPostAudioPreview() {
@@ -122,19 +219,21 @@ function clearPostAudioPreview() {
   }
 }
 
-function handlePostAudioChange(options: { fileList: UploadFileInfo[] }) {
+function handlePostAudioChange(options: { file: UploadFileInfo; fileList: UploadFileInfo[] }) {
+  const first = options.file?.file || options.fileList[0]?.file || null
+  if (!first) return
   clearPostAudioPreview()
-  const first = options.fileList[0]?.file || null
   postAudioFile.value = first
-  if (first) {
-    postAudioPreviewUrl.value = URL.createObjectURL(first)
-  }
+  postAudioPreviewUrl.value = URL.createObjectURL(first)
+  emptyAudioUploadList.value = []
+  syncMediaCache()
 }
 
 function clearPostAudio() {
   clearPostAudioPreview()
   postAudioFile.value = null
-  audioUploadRef.value?.clear()
+  emptyAudioUploadList.value = []
+  syncMediaCache()
 }
 
 function buildPayload(): PostCreatePayload {
@@ -142,7 +241,7 @@ function buildPayload(): PostCreatePayload {
     title: title.value.trim(),
     content: content.value.trim(),
     hashtags: normalizedTags.value,
-    source_type: postPhotoFile.value ? 'image' : sourceType.value,
+    source_type: postPhotoItems.value.length > 0 ? 'image' : sourceType.value,
     source_ref: sourceRef.value.trim(),
     status: status.value,
   }
@@ -150,23 +249,36 @@ function buildPayload(): PostCreatePayload {
 
 function handleCreateManual() {
   if (!canSubmit.value) return
-  emit('create', buildPayload(), postPhotoFile.value, postAudioFile.value)
+  emit(
+    'create',
+    buildPayload(),
+    postPhotoItems.value.map((item) => item.file),
+    postAudioFile.value,
+  )
 }
 
 function handleCreateAndPublish() {
   if (!canSubmit.value) return
-  emit('create-and-publish', buildPayload(), postPhotoFile.value, postAudioFile.value)
+  emit(
+    'create-and-publish',
+    buildPayload(),
+    postPhotoItems.value.map((item) => item.file),
+    postAudioFile.value,
+  )
 }
 
 function resetManualForm() {
-  title.value = ''
-  content.value = ''
-  hashtags.value = ['#UAMusic']
-  sourceType.value = 'song_text'
-  sourceRef.value = ''
-  status.value = 'draft'
-  clearPostPhoto()
+  const fresh = defaultCreatePostDraft()
+  title.value = fresh.title
+  content.value = fresh.content
+  hashtags.value = [...fresh.hashtags]
+  sourceType.value = fresh.sourceType
+  sourceRef.value = fresh.sourceRef
+  status.value = fresh.status
+  clearAllPostPhotos()
   clearPostAudio()
+  clearCreatePostDraft()
+  clearCreatePostMediaCache()
 }
 
 function clearPreviewUrl() {
@@ -198,8 +310,11 @@ function handleGenerateAi() {
 }
 
 onBeforeUnmount(() => {
+  // Revoke object URLs created for this mount while preserving File objects in createPostMediaCache
   clearPreviewUrl()
-  clearPostPhotoPreview()
+  for (const item of postPhotoItems.value) {
+    URL.revokeObjectURL(item.previewUrl)
+  }
   clearPostAudioPreview()
 })
 
@@ -211,7 +326,12 @@ defineExpose({ resetManualForm })
     <NCard>
       <template #header>
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <span class="text-lg font-semibold">Create Post</span>
+          <div class="flex items-center gap-2">
+            <span class="text-lg font-semibold">Create Post</span>
+            <NTag v-if="hasDraftData" size="tiny" type="info" :bordered="false">
+              Draft auto-saved
+            </NTag>
+          </div>
           <NButton type="primary" secondary @click="showAiModal = true">
             <template #icon>
               <i class="fa-solid fa-wand-magic-sparkles" />
@@ -259,50 +379,80 @@ defineExpose({ resetManualForm })
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2 mt-2">
-          <!-- Photo Attachment (published with text) -->
+          <!-- Multiple Photo Attachments (published with text / album) -->
           <div class="rounded-lg border border-neutral-700/40 p-3 space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-medium">
-                <i class="fa-solid fa-image mr-1.5" />
-                Photo (with Text)
+                <i class="fa-solid fa-images mr-1.5" />
+                Photos (with Text)
               </span>
-              <NTag size="tiny" :type="postPhotoFile ? 'success' : 'info'">
-                {{ postPhotoFile ? 'Attached' : 'JPG / PNG / WEBP' }}
-              </NTag>
+              <div class="flex items-center gap-1.5">
+                <NTag size="tiny" :type="postPhotoItems.length ? 'success' : 'info'">
+                  {{ postPhotoItems.length }} / {{ MAX_POST_IMAGES }}
+                </NTag>
+                <NButton
+                  v-if="postPhotoItems.length > 0"
+                  size="tiny"
+                  quaternary
+                  type="error"
+                  @click="clearAllPostPhotos"
+                >
+                  Clear all
+                </NButton>
+              </div>
             </div>
 
             <NUpload
-              ref="photoUploadRef"
-              :max="1"
+              multiple
               :default-upload="false"
+              :show-file-list="false"
+              :file-list="emptyPhotoUploadList"
+              :disabled="postPhotoItems.length >= MAX_POST_IMAGES"
               accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-              @change="handlePostPhotoChange"
+              @change="handlePostPhotosChange"
             >
               <NUploadDragger>
                 <div class="py-3 text-center space-y-1">
-                  <i class="fa-solid fa-image text-xl" />
-                  <div class="text-xs">Drop or click to attach photo</div>
-                  <div class="text-[11px] opacity-65">Published together with text</div>
+                  <i class="fa-solid fa-images text-xl" />
+                  <div class="text-xs">Drop or click to add 1–10 photos</div>
+                  <div class="text-[11px] opacity-65">Published as photo/album with text</div>
                 </div>
               </NUploadDragger>
             </NUpload>
 
-            <div
-              v-if="postPhotoFile && postPhotoPreviewUrl"
-              class="rounded-md border border-neutral-700/40 p-2 space-y-2"
-            >
-              <div class="flex items-center justify-between gap-2 text-xs">
-                <span class="truncate">{{ postPhotoFile.name }} ({{ formatFileSize(postPhotoFile.size) }})</span>
-                <NButton size="tiny" quaternary type="error" @click="clearPostPhoto">
-                  Remove
-                </NButton>
+            <NImageGroup v-if="postPhotoItems.length > 0">
+              <div class="grid grid-cols-2 gap-2">
+                <div
+                  v-for="(item, idx) in postPhotoItems"
+                  :key="item.key"
+                  class="relative rounded-md border border-neutral-700/40 p-1.5 space-y-1"
+                >
+                  <NImage
+                    :src="item.previewUrl"
+                    :alt="item.file.name"
+                    object-fit="cover"
+                    width="100%"
+                    height="100"
+                    class="w-full block rounded cursor-zoom-in"
+                  />
+                  <div class="flex items-center justify-between gap-1 text-[11px]">
+                    <span class="truncate opacity-80" :title="item.file.name">
+                      {{ idx + 1 }}. {{ item.file.name }}
+                    </span>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      type="error"
+                      @click="removePostPhoto(item.key)"
+                    >
+                      <template #icon>
+                        <i class="fa-solid fa-xmark" />
+                      </template>
+                    </NButton>
+                  </div>
+                </div>
               </div>
-              <img
-                :src="postPhotoPreviewUrl"
-                alt="Attached photo preview"
-                style="max-height: 180px; width: 100%; object-fit: contain; border-radius: 6px;"
-              />
-            </div>
+            </NImageGroup>
           </div>
 
           <!-- Audio Attachment (sent in next message) -->
@@ -318,9 +468,10 @@ defineExpose({ resetManualForm })
             </div>
 
             <NUpload
-              ref="audioUploadRef"
               :max="1"
               :default-upload="false"
+              :show-file-list="false"
+              :file-list="emptyAudioUploadList"
               accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*"
               @change="handlePostAudioChange"
             >
@@ -349,7 +500,7 @@ defineExpose({ resetManualForm })
         </div>
 
         <NAlert type="info" :show-icon="false" class="mt-4">
-          Telegram flow: <strong>Photo + Text</strong> are published together in the first message, and the <strong>Music file</strong> (if attached) is sent immediately in the next message.
+          Telegram flow: <strong>Photo(s) + Text</strong> are published together (2–10 photos as an album), and the <strong>Music file</strong> (if attached) is sent immediately in the next message.
         </NAlert>
 
         <div class="flex flex-wrap justify-end gap-2 pt-4">

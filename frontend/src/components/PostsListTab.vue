@@ -4,6 +4,8 @@ import {
   NButton,
   NCard,
   NEmpty,
+  NImage,
+  NImageGroup,
   NInput,
   NPopconfirm,
   NRadioButton,
@@ -12,8 +14,8 @@ import {
   NSpin,
   NTag,
 } from 'naive-ui'
-import { getPostImageUrl } from '../api/client'
-import type { PostItem, PostStatus } from '../types/post'
+import { getPostImageByIdUrl, getPostImagesMeta } from '../api/client'
+import type { PostImageMeta, PostItem, PostStatus } from '../types/post'
 
 const props = defineProps<{
   posts: PostItem[]
@@ -106,10 +108,8 @@ function audioFilename(post: PostItem): string | null {
   return typeof name === 'string' && name.trim() ? name : null
 }
 
-function imageFilename(post: PostItem): string | null {
-  if (!post.metadata?.image_stored_name) return null
-  const name = post.metadata.image_filename
-  return typeof name === 'string' && name.trim() ? name : 'photo.jpg'
+function postImages(post: PostItem): PostImageMeta[] {
+  return getPostImagesMeta(post)
 }
 </script>
 
@@ -182,11 +182,15 @@ function imageFilename(post: PostItem): string | null {
           <div class="space-y-3">
             <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
               <NTag size="tiny" bordered>{{ sourceLabel(post.source_type) }}</NTag>
-              <NTag v-if="imageFilename(post)" size="tiny" type="info" :bordered="false">
+              <NTag v-if="postImages(post).length > 0" size="tiny" type="info" :bordered="false">
                 <template #icon>
-                  <i class="fa-solid fa-image" />
+                  <i class="fa-solid fa-images" />
                 </template>
-                {{ imageFilename(post) }}
+                {{
+                  postImages(post).length === 1
+                    ? postImages(post)[0]?.filename
+                    : `${postImages(post).length} photos`
+                }}
               </NTag>
               <NTag v-if="audioFilename(post)" size="tiny" type="success" :bordered="false">
                 <template #icon>
@@ -197,16 +201,37 @@ function imageFilename(post: PostItem): string | null {
               <span>{{ formatDate(post.updated_at || post.created_at) }}</span>
             </div>
 
-            <div
-              v-if="imageFilename(post)"
-              class="rounded-md overflow-hidden border border-neutral-700/30"
-            >
-              <img
-                :src="getPostImageUrl(post.id, post.updated_at)"
-                :alt="post.title"
-                style="max-height: 180px; width: 100%; object-fit: cover;"
-              />
-            </div>
+            <NImageGroup v-if="postImages(post).length === 1">
+              <div class="rounded-md overflow-hidden border border-neutral-700/30">
+                <NImage
+                  :src="getPostImageByIdUrl(post.id, postImages(post)[0]?.id || 'legacy', post.updated_at)"
+                  :alt="post.title"
+                  object-fit="cover"
+                  width="100%"
+                  height="180"
+                  class="w-full block cursor-zoom-in"
+                />
+              </div>
+            </NImageGroup>
+
+            <NImageGroup v-else-if="postImages(post).length > 1">
+              <div class="grid grid-cols-3 gap-1.5">
+                <div
+                  v-for="img in postImages(post)"
+                  :key="img.id"
+                  class="rounded-md overflow-hidden border border-neutral-700/30"
+                >
+                  <NImage
+                    :src="getPostImageByIdUrl(post.id, img.id, post.updated_at)"
+                    :alt="img.filename"
+                    object-fit="cover"
+                    width="100%"
+                    height="84"
+                    class="w-full block cursor-zoom-in"
+                  />
+                </div>
+              </div>
+            </NImageGroup>
 
             <p class="whitespace-pre-line text-sm leading-relaxed line-clamp-6">
               {{ post.content }}

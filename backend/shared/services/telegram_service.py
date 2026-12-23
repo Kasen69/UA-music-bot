@@ -1,12 +1,12 @@
 import html
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from aiogram import Bot
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import FSInputFile
+from aiogram.types import FSInputFile, InputMediaPhoto
 
 from shared.config import BOT_TOKEN, CHANNEL_USERNAME, MANAGER_ID, MEDIA_DIR
 from shared.models import PostItem
@@ -70,21 +70,77 @@ def resolve_post_audio_path(post: PostItem, media_dir: Optional[Path] = None) ->
     return None
 
 
-def resolve_post_image_path(post: PostItem, media_dir: Optional[Path] = None) -> Optional[Path]:
-    """Resolve the on-disk path for a post's attached photo/image file, if present."""
+def get_post_images_meta(post: PostItem) -> List[Dict[str, Any]]:
+    """
+    Return normalized list of attached image metadata dicts for a post.
+    Supports both the new `metadata["images"]` list and legacy single-image fields.
+    """
+    raw_images = post.metadata.get("images")
+    if isinstance(raw_images, list) and raw_images:
+        normalized: List[Dict[str, Any]] = []
+        for idx, item in enumerate(raw_images):
+            if not isinstance(item, dict):
+                continue
+            stored_name = item.get("stored_name")
+            if not isinstance(stored_name, str) or not stored_name.strip():
+                continue
+            normalized.append(
+                {
+                    "id": str(item.get("id") or f"img_{idx}"),
+                    "filename": str(item.get("filename") or stored_name),
+                    "stored_name": stored_name,
+                    "size": int(item.get("size") or 0),
+                    "content_type": str(item.get("content_type") or "image/jpeg"),
+                }
+            )
+        if normalized:
+            return normalized
+
+    legacy_stored = post.metadata.get("image_stored_name")
+    if isinstance(legacy_stored, str) and legacy_stored.strip():
+        return [
+            {
+                "id": "legacy",
+                "filename": str(post.metadata.get("image_filename") or legacy_stored),
+                "stored_name": legacy_stored,
+                "size": int(post.metadata.get("image_size") or 0),
+                "content_type": str(post.metadata.get("image_content_type") or "image/jpeg"),
+            }
+        ]
+
+    return []
+
+
+def resolve_post_image_paths(
+    post: PostItem,
+    media_dir: Optional[Path] = None,
+) -> Tuple[List[Tuple[Path, str]], bool]:
+    """
+    Resolve all managed attached images on disk.
+
+    Returns:
+        (resolved_list_of_(path, filename), has_missing_files)
+    """
     base_dir = Path(media_dir) if media_dir is not None else MEDIA_DIR
-    stored_name = post.metadata.get("image_stored_name")
-    if isinstance(stored_name, str) and stored_name.strip():
-        candidate = base_dir / Path(stored_name).name
-        if candidate.is_file():
-            return candidate
+    images_meta = get_post_images_meta(post)
+    resolved: List[Tuple[Path, str]] = []
+    missing = False
 
-    raw_path = post.metadata.get("image_path")
-    if isinstance(raw_path, str) and raw_path.strip():
-        candidate = Path(raw_path)
+    for meta in images_meta:
+        candidate = base_dir / Path(meta["stored_name"]).name
         if candidate.is_file():
-            return candidate
+            resolved.append((candidate, meta["filename"]))
+        else:
+            missing = True
 
+    return resolved, missing
+
+
+def resolve_post_image_path(post: PostItem, media_dir: Optional[Path] = None) -> Optional[Path]:
+    """Resolve the first attached managed photo path on disk, if present."""
+    resolved, _ = resolve_post_image_paths(post, media_dir=media_dir)
+    if resolved:
+        return resolved[0][0]
     return None
 
 
@@ -171,10 +227,11 @@ class TelegramService:
     ) -> Dict[str, Any]:
         """
         Publish a post to Telegram:
-        - If a photo is attached, send photo + text together (if text <= 1024 chars,
-          otherwise photo followed by text).
-        - If no photo is attached, send the text message.
-        - If a music/audio file is attached, ALWAYS send it in the next message.
+        - 1 photo: send photo + text together (or photo then text if > 1024 chars).
+        - 2..10 photos: send album via send_media_group with text as caption on photo 1
+          (or album then text if > 1024 chars).
+        - 0 photos: send text message.
+        - Attached music/audio file: ALWAYS sent in the next message.
         """
         if not self.bot_token:
             raise ValueError("Telegram bot TOKEN is not configured in backend/.env")
@@ -182,16 +239,13 @@ class TelegramService:
         dest = self._resolve_chat_id(target=target, custom_chat_id=chat_id)
         text = format_post_html(post)
 
-        # Validate attached image (only fail if image_stored_name was explicitly uploaded and vanished)
-        has_stored_image = bool(post.metadata.get("image_stored_name"))
-        image_path = resolve_post_image_path(post, media_dir=self.media_dir)
-        if has_stored_image and image_path is None:
+        resolved_images, has_missing_images = resolve_post_image_paths(
+            post, media_dir=self.media_dir
+        )
+        if has_missing_images:
             raise ValueError(
-                "Attached photo file was not found on disk. Please re-upload it before publishing."
+                "One or more attached photo files were not found on disk. Please re-upload them before publishing."
             )
-        # Only use image_path if it came from our managed upload (image_stored_name) or exists on disk
-        if not has_stored_image:
-            image_path = None
 
         has_audio_meta = bool(
             post.metadata.get("audio_stored_name") or post.metadata.get("audio_path")
@@ -203,14 +257,15 @@ class TelegramService:
             )
 
         message_ids: List[int] = []
+        fits_caption = format_post_plain_length(post) <= TELEGRAM_CAPTION_LIMIT
         bot = Bot(token=self.bot_token)
         try:
-            # 1. Main post message: photo + text (or text only)
-            if image_path is not None:
-                image_filename = str(post.metadata.get("image_filename") or image_path.name)
-                photo_file = FSInputFile(image_path, filename=image_filename)
+            # 1. Main post message: single photo, photo album (2..10), or text only
+            if len(resolved_images) == 1:
+                img_path, img_filename = resolved_images[0]
+                photo_file = FSInputFile(img_path, filename=img_filename)
 
-                if format_post_plain_length(post) <= TELEGRAM_CAPTION_LIMIT:
+                if fits_caption:
                     photo_msg = await bot.send_photo(
                         chat_id=dest,
                         photo=photo_file,
@@ -219,7 +274,6 @@ class TelegramService:
                     )
                     message_ids.append(photo_msg.message_id)
                 else:
-                    # Caption exceeds Telegram's 1024-char limit: send photo, then full text
                     photo_msg = await bot.send_photo(
                         chat_id=dest,
                         photo=photo_file,
@@ -230,6 +284,30 @@ class TelegramService:
                         parse_mode=ParseMode.HTML,
                     )
                     message_ids.extend([photo_msg.message_id, text_msg.message_id])
+
+            elif len(resolved_images) > 1:
+                media_group = [
+                    InputMediaPhoto(
+                        media=FSInputFile(img_path, filename=img_filename),
+                        caption=text if (idx == 0 and fits_caption) else None,
+                        parse_mode=ParseMode.HTML if (idx == 0 and fits_caption) else None,
+                    )
+                    for idx, (img_path, img_filename) in enumerate(resolved_images)
+                ]
+                album_msgs = await bot.send_media_group(
+                    chat_id=dest,
+                    media=media_group,
+                )
+                message_ids.extend(msg.message_id for msg in album_msgs)
+
+                if not fits_caption:
+                    text_msg = await bot.send_message(
+                        chat_id=dest,
+                        text=text,
+                        parse_mode=ParseMode.HTML,
+                    )
+                    message_ids.append(text_msg.message_id)
+
             else:
                 text_msg = await bot.send_message(
                     chat_id=dest,
@@ -238,18 +316,14 @@ class TelegramService:
                 )
                 message_ids.append(text_msg.message_id)
 
-            # 2. Music/audio file is ALWAYS sent in the next message
+            # 2. Music/audio file is ALWAYS sent as-is in the next message (no title/tag overrides)
             if audio_path is not None:
                 audio_filename = str(post.metadata.get("audio_filename") or audio_path.name)
-                audio_title = post.metadata.get("audio_title") or post.title
-                audio_performer = post.metadata.get("audio_performer") or None
                 audio_file = FSInputFile(audio_path, filename=audio_filename)
 
                 audio_msg = await bot.send_audio(
                     chat_id=dest,
                     audio=audio_file,
-                    title=str(audio_title) if audio_title else None,
-                    performer=str(audio_performer) if audio_performer else None,
                 )
                 message_ids.append(audio_msg.message_id)
 
@@ -258,7 +332,8 @@ class TelegramService:
                 "telegram_message_ids": message_ids,
                 "chat_id": str(dest),
                 "target": target,
-                "has_image": image_path is not None,
+                "has_image": len(resolved_images) > 0,
+                "image_count": len(resolved_images),
                 "has_audio": audio_path is not None,
             }
         finally:

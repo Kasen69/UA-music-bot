@@ -4,6 +4,8 @@ import io
 from PIL import Image
 from fastapi.testclient import TestClient
 
+from shared.config import DEFAULT_ADMIN_LOGIN, DEFAULT_ADMIN_PASSWORD
+
 
 def test_health_endpoints(api_client: TestClient):
     root_resp = api_client.get("/")
@@ -344,6 +346,79 @@ def test_post_photo_with_text_and_audio_in_next_message(api_client: TestClient):
     assert api_client.get(f"/api/v1/posts/{post_id}/image").status_code == 404
 
 
+def test_post_multiple_photos_album_and_individual_delete(api_client: TestClient):
+    create_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Альбомний пост",
+            "content": "Кілька фото в одному пості + трек наступним повідомленням.",
+            "hashtags": ["#UAMusic", "#Album"],
+        },
+        headers={"X-User": "@Kasen69"},
+    )
+    assert create_resp.status_code == 201
+    post_id = create_resp.json()["id"]
+
+    buf1 = io.BytesIO()
+    Image.new("RGB", (200, 200), (200, 50, 50)).save(buf1, format="PNG")
+    img1_bytes = buf1.getvalue()
+
+    buf2 = io.BytesIO()
+    Image.new("RGB", (200, 200), (50, 200, 50)).save(buf2, format="PNG")
+    img2_bytes = buf2.getvalue()
+
+    upload_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/images",
+        files=[
+            ("files", ("photo1.png", img1_bytes, "image/png")),
+            ("files", ("photo2.png", img2_bytes, "image/png")),
+        ],
+        headers={"X-User": "@Kasen69"},
+    )
+    assert upload_resp.status_code == 200
+    images = upload_resp.json()["metadata"]["images"]
+    assert len(images) == 2
+    assert images[0]["filename"] == "photo1.png"
+    assert images[1]["filename"] == "photo2.png"
+
+    # Stream second photo by image_id
+    second_id = images[1]["id"]
+    stream_resp = api_client.get(f"/api/v1/posts/{post_id}/images/{second_id}")
+    assert stream_resp.status_code == 200
+    assert stream_resp.content == img2_bytes
+
+    # Attach audio and publish -> 2 album messages + 1 audio message = 3 message IDs
+    api_client.post(
+        f"/api/v1/posts/{post_id}/audio",
+        files={"file": ("song.mp3", b"ID3fake-mp3", "audio/mpeg")},
+        headers={"X-User": "@Kasen69"},
+    )
+    pub_resp = api_client.post(
+        f"/api/v1/posts/{post_id}/publish",
+        json={"target": "channel"},
+        headers={"X-User": "@Kasen69"},
+    )
+    assert pub_resp.status_code == 200
+    pub_body = pub_resp.json()
+    assert pub_body["has_image"] is True
+    assert pub_body["image_count"] == 2
+    assert pub_body["has_audio"] is True
+    assert pub_body["telegram_message_ids"] == [42, 43, 44]
+
+    # Delete only the first photo; second remains
+    first_id = images[0]["id"]
+    del_one = api_client.delete(
+        f"/api/v1/posts/{post_id}/images/{first_id}",
+        headers={"X-User": "@Kasen69"},
+    )
+    assert del_one.status_code == 200
+    remaining = del_one.json()["metadata"]["images"]
+    assert len(remaining) == 1
+    assert remaining[0]["id"] == second_id
+    assert api_client.get(f"/api/v1/posts/{post_id}/images/{first_id}").status_code == 404
+    assert api_client.get(f"/api/v1/posts/{post_id}/images/{second_id}").status_code == 200
+
+
 def test_logs_endpoint_records_user_action_time_and_clear(api_client: TestClient):
     api_client.post(
         "/api/v1/posts",
@@ -352,17 +427,77 @@ def test_logs_endpoint_records_user_action_time_and_clear(api_client: TestClient
             "content": "Перевірка журналу дій.",
             "hashtags": ["#Test"],
         },
-        headers={"X-User": "@Kasen69"},
     )
 
-    logs_resp = api_client.get("/api/v1/logs", params={"user": "@Kasen69"})
+    me = api_client.get("/api/v1/auth/me").json()
+    logs_resp = api_client.get("/api/v1/logs", params={"user": me["username"]})
     assert logs_resp.status_code == 200
     entries = logs_resp.json()
     assert len(entries) >= 1
-    assert entries[0]["user"] == "@Kasen69"
+    assert entries[0]["user"] == me["username"]
     assert entries[0]["action"] == "post.created"
     assert entries[0]["timestamp"]
 
-    clear_resp = api_client.delete("/api/v1/logs", headers={"X-User": "@Kasen69"})
+    clear_resp = api_client.delete("/api/v1/logs")
     assert clear_resp.status_code == 200
     assert clear_resp.json()["cleared"] >= 1
+
+
+def test_team_auth_login_roles_and_logout(raw_api_client: TestClient):
+    # Unauthenticated access to protected endpoints is rejected
+    assert raw_api_client.get("/api/v1/posts").status_code == 401
+    assert raw_api_client.get("/api/v1/logs").status_code == 401
+    # Health stays public
+    assert raw_api_client.get("/health").status_code == 200
+
+    # Wrong password rejected
+    bad_login = raw_api_client.post(
+        "/api/v1/auth/login",
+        json={"login": DEFAULT_ADMIN_LOGIN, "password": "wrong-password"},
+    )
+    assert bad_login.status_code == 401
+
+    # Admin login succeeds
+    admin_login = raw_api_client.post(
+        "/api/v1/auth/login",
+        json={"login": DEFAULT_ADMIN_LOGIN, "password": DEFAULT_ADMIN_PASSWORD},
+    )
+    assert admin_login.status_code == 200
+    admin_token = admin_login.json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    # Admin creates an editor teammate
+    create_resp = raw_api_client.post(
+        "/api/v1/auth/users",
+        json={
+            "login": "vova",
+            "password": "secret123",
+            "username": "@vovakiriliuk",
+            "role": "editor",
+        },
+        headers=admin_headers,
+    )
+    assert create_resp.status_code == 201
+    editor_id = create_resp.json()["id"]
+
+    # Editor can log in and access posts, but cannot manage team users
+    editor_login = raw_api_client.post(
+        "/api/v1/auth/login",
+        json={"login": "vova", "password": "secret123"},
+    )
+    assert editor_login.status_code == 200
+    editor_token = editor_login.json()["access_token"]
+    editor_headers = {"Authorization": f"Bearer {editor_token}"}
+
+    assert raw_api_client.get("/api/v1/posts", headers=editor_headers).status_code == 200
+    assert raw_api_client.get("/api/v1/auth/users", headers=editor_headers).status_code == 403
+
+    # Logout revokes the token immediately
+    assert raw_api_client.post("/api/v1/auth/logout", headers=editor_headers).status_code == 200
+    assert raw_api_client.get("/api/v1/posts", headers=editor_headers).status_code == 401
+
+    # Admin can delete teammate
+    assert raw_api_client.delete(
+        f"/api/v1/auth/users/{editor_id}",
+        headers=admin_headers,
+    ).status_code == 200

@@ -8,6 +8,7 @@ if str(BACKEND_DIR) not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from api.routes.auth import router as auth_router
 from api.routes.health import router as health_router
 from api.routes.logs import router as logs_router
 from api.routes.posts import router as posts_router
@@ -26,12 +27,14 @@ def create_app() -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=API_CORS_ORIGINS,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
     application.include_router(health_router)
+    application.include_router(auth_router)
     application.include_router(logs_router)
     application.include_router(posts_router)
     application.include_router(telegram_router)

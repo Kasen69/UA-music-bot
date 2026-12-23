@@ -1,7 +1,7 @@
 from typing import List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
-from shared.models import PostItem, PostSource, PostStatus
+from shared.models import PostItem, PostSource, PostStatus, UserPublic, UserRole
 
 
 class HealthResponse(BaseModel):
@@ -68,6 +68,7 @@ class PostPublishResponse(BaseModel):
     chat_id: str
     target: str
     has_image: bool = False
+    image_count: int = 0
     has_audio: bool = False
 
 
@@ -91,3 +92,33 @@ class TelegramStatusResponse(BaseModel):
     bot_username: Optional[str] = None
     bot_name: Optional[str] = None
     error: Optional[str] = None
+
+
+class LoginRequest(BaseModel):
+    login: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserPublic
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=4, max_length=128)
+
+
+class UserCreateRequest(BaseModel):
+    login: str = Field(..., min_length=2, max_length=64)
+    password: str = Field(..., min_length=4, max_length=128)
+    username: str = Field(..., min_length=1, max_length=64)
+    role: UserRole = Field(default=UserRole.EDITOR)
+
+
+class UserUpdateRequest(BaseModel):
+    username: Optional[str] = Field(None, min_length=1, max_length=64)
+    role: Optional[UserRole] = None
+    is_active: Optional[bool] = None
+    new_password: Optional[str] = Field(None, min_length=4, max_length=128)

@@ -2,15 +2,17 @@ import asyncio
 import os
 import re
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 
 from api.dependencies import (
     get_actor,
+    get_current_user,
     get_log_storage,
     get_post_service,
     get_telegram_service,
@@ -25,19 +27,29 @@ from api.schemas import (
     SongGenerateRequest,
     TelegramSyncResponse,
 )
-from shared.config import MAX_AUDIO_SIZE_BYTES, MAX_IMAGE_SIZE_BYTES, MEDIA_DIR
+from shared.config import (
+    MAX_AUDIO_SIZE_BYTES,
+    MAX_IMAGE_SIZE_BYTES,
+    MAX_POST_IMAGES,
+    MEDIA_DIR,
+)
 from shared.logs import LogStorage
 from shared.memory import free_memory
 from shared.models import LogCategory, LogLevel, PostItem, PostStatus
-from shared.services.music import extract_metadata, is_audio, is_image, is_mp3
+from shared.services.music import is_audio, is_image
 from shared.services.post_generator import PostGeneratorService
 from shared.services.telegram_service import (
     TelegramService,
+    get_post_images_meta,
     resolve_post_audio_path,
     resolve_post_image_path,
 )
 
-router = APIRouter(prefix="/api/v1/posts", tags=["posts"])
+router = APIRouter(
+    prefix="/api/v1/posts",
+    tags=["posts"],
+    dependencies=[Depends(get_current_user)],
+)
 
 _AUDIO_META_KEYS = (
     "audio_filename",
@@ -50,6 +62,7 @@ _AUDIO_META_KEYS = (
 )
 
 _IMAGE_META_KEYS = (
+    "images",
     "image_filename",
     "image_stored_name",
     "image_size",
@@ -67,6 +80,20 @@ def _get_media_dir(tg_service: TelegramService) -> Path:
     return Path(getattr(tg_service, "media_dir", MEDIA_DIR))
 
 
+def _sync_images_metadata(post: PostItem, images_list: List[Dict[str, Any]]) -> None:
+    """Persist normalized images list and keep legacy single-image keys in sync."""
+    if images_list:
+        post.metadata["images"] = images_list
+        first = images_list[0]
+        post.metadata["image_filename"] = first["filename"]
+        post.metadata["image_stored_name"] = first["stored_name"]
+        post.metadata["image_size"] = first["size"]
+        post.metadata["image_content_type"] = first["content_type"]
+    else:
+        for key in _IMAGE_META_KEYS:
+            post.metadata.pop(key, None)
+
+
 def _remove_post_audio_file(post: PostItem, media_dir: Path) -> None:
     audio_path = resolve_post_audio_path(post, media_dir=media_dir)
     if audio_path and audio_path.exists():
@@ -76,15 +103,34 @@ def _remove_post_audio_file(post: PostItem, media_dir: Path) -> None:
             pass
 
 
-def _remove_post_image_file(post: PostItem, media_dir: Path) -> None:
-    if not post.metadata.get("image_stored_name"):
-        return
-    image_path = resolve_post_image_path(post, media_dir=media_dir)
-    if image_path and image_path.exists():
-        try:
-            image_path.unlink()
-        except OSError:
-            pass
+def _remove_post_image_files(post: PostItem, media_dir: Path) -> None:
+    for meta in get_post_images_meta(post):
+        candidate = media_dir / Path(meta["stored_name"]).name
+        if candidate.is_file():
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+
+
+def _save_image_bytes(
+    post_id: str,
+    filename: str,
+    content: bytes,
+    content_type: Optional[str],
+    media_dir: Path,
+) -> Dict[str, Any]:
+    media_dir.mkdir(parents=True, exist_ok=True)
+    image_id = f"img_{uuid.uuid4().hex[:8]}"
+    stored_name = f"{post_id}_{image_id}_{filename}"
+    (media_dir / stored_name).write_bytes(content)
+    return {
+        "id": image_id,
+        "filename": filename,
+        "stored_name": stored_name,
+        "size": len(content),
+        "content_type": content_type or "image/jpeg",
+    }
 
 
 @router.get("", response_model=List[PostItem])
@@ -274,13 +320,14 @@ async def generate_image_post(
         # Keep the uploaded image attached to the generated post so it can be published with photo
         if content and len(content) <= MAX_IMAGE_SIZE_BYTES:
             media_dir = _get_media_dir(tg_service)
-            media_dir.mkdir(parents=True, exist_ok=True)
-            stored_name = f"{created.id}_img_{filename}"
-            (media_dir / stored_name).write_bytes(content)
-            created.metadata["image_filename"] = filename
-            created.metadata["image_stored_name"] = stored_name
-            created.metadata["image_size"] = len(content)
-            created.metadata["image_content_type"] = file.content_type or "image/jpeg"
+            saved_img = _save_image_bytes(
+                post_id=created.id,
+                filename=filename,
+                content=content,
+                content_type=file.content_type,
+                media_dir=media_dir,
+            )
+            _sync_images_metadata(created, [saved_img])
             created = service.storage.save(created)
 
         log_storage.add(
@@ -437,23 +484,13 @@ async def upload_post_audio(
     dest_path = media_dir / stored_name
     dest_path.write_bytes(content)
 
-    audio_title: Optional[str] = None
-    audio_performer: Optional[str] = None
-    if is_mp3(original_filename):
-        audio_title, audio_performer = await asyncio.to_thread(extract_metadata, dest_path)
-
+    # Store original audio file untouched (do not override or alter its ID3 metadata)
     post.metadata["audio_filename"] = original_filename
     post.metadata["audio_stored_name"] = stored_name
     post.metadata["audio_size"] = len(content)
     post.metadata["audio_content_type"] = file.content_type or "audio/mpeg"
-    if audio_title:
-        post.metadata["audio_title"] = audio_title
-    else:
-        post.metadata.pop("audio_title", None)
-    if audio_performer:
-        post.metadata["audio_performer"] = audio_performer
-    else:
-        post.metadata.pop("audio_performer", None)
+    post.metadata.pop("audio_title", None)
+    post.metadata.pop("audio_performer", None)
 
     post.update_content()
     saved = service.storage.save(post)
@@ -468,7 +505,6 @@ async def upload_post_audio(
         details={
             "audio_filename": original_filename,
             "audio_size": len(content),
-            "audio_performer": audio_performer,
         },
     )
     return saved
@@ -528,6 +564,156 @@ async def delete_post_audio(
     return saved
 
 
+@router.post("/{post_id}/images", response_model=PostItem)
+async def upload_post_images(
+    post_id: str,
+    files: List[UploadFile] = File(...),
+    actor: str = Depends(get_actor),
+    service: PostGeneratorService = Depends(get_post_service),
+    tg_service: TelegramService = Depends(get_telegram_service),
+    log_storage: LogStorage = Depends(get_log_storage),
+) -> PostItem:
+    """Attach one or multiple photos to a post (up to Telegram's 10-photo album limit)."""
+    post = service.get_post(post_id)
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No image files were provided.",
+        )
+
+    existing_images = get_post_images_meta(post)
+    if len(existing_images) + len(files) > MAX_POST_IMAGES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A post can have at most {MAX_POST_IMAGES} photos (Telegram album limit).",
+        )
+
+    validated: List[tuple[str, bytes, Optional[str]]] = []
+    for upload in files:
+        original_filename = _sanitize_filename(upload.filename or "photo.jpg", default="photo.jpg")
+        if not is_image(original_filename):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f'Unsupported image format "{original_filename}". Allowed: .jpg, .jpeg, .png, .webp',
+            )
+        content = await upload.read()
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f'Uploaded image "{original_filename}" is empty.',
+            )
+        if len(content) > MAX_IMAGE_SIZE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f'Image "{original_filename}" exceeds Telegram\'s 10 MB photo limit.',
+            )
+        validated.append((original_filename, content, upload.content_type))
+
+    media_dir = _get_media_dir(tg_service)
+    added_names: List[str] = []
+    for original_filename, content, content_type in validated:
+        saved_meta = _save_image_bytes(
+            post_id=post.id,
+            filename=original_filename,
+            content=content,
+            content_type=content_type,
+            media_dir=media_dir,
+        )
+        existing_images.append(saved_meta)
+        added_names.append(original_filename)
+
+    _sync_images_metadata(post, existing_images)
+    post.update_content()
+    saved = service.storage.save(post)
+
+    log_storage.add(
+        action="images.uploaded",
+        message=(
+            f'Прикріплено {len(added_names)} фото до поста "{saved.title}" '
+            f'(усього фото: {len(existing_images)})'
+        ),
+        user=actor,
+        level=LogLevel.SUCCESS,
+        category=LogCategory.POST,
+        post_id=saved.id,
+        details={"filenames": added_names, "total_images": len(existing_images)},
+    )
+    return saved
+
+
+@router.get("/{post_id}/images/{image_id}")
+async def get_post_image_by_id(
+    post_id: str,
+    image_id: str,
+    service: PostGeneratorService = Depends(get_post_service),
+    tg_service: TelegramService = Depends(get_telegram_service),
+) -> FileResponse:
+    """Serve a specific attached photo by its image ID."""
+    post = service.get_post(post_id)
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    target_meta = next((m for m in get_post_images_meta(post) if m["id"] == image_id), None)
+    if not target_meta:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
+    image_path = _get_media_dir(tg_service) / Path(target_meta["stored_name"]).name
+    if not image_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image file not found")
+
+    return FileResponse(
+        path=image_path,
+        media_type=target_meta["content_type"],
+        filename=target_meta["filename"],
+    )
+
+
+@router.delete("/{post_id}/images/{image_id}", response_model=PostItem)
+async def delete_post_image_by_id(
+    post_id: str,
+    image_id: str,
+    actor: str = Depends(get_actor),
+    service: PostGeneratorService = Depends(get_post_service),
+    tg_service: TelegramService = Depends(get_telegram_service),
+    log_storage: LogStorage = Depends(get_log_storage),
+) -> PostItem:
+    """Remove a single attached photo by its image ID."""
+    post = service.get_post(post_id)
+    if not post:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
+
+    existing_images = get_post_images_meta(post)
+    target_meta = next((m for m in existing_images if m["id"] == image_id), None)
+    if not target_meta:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+
+    image_path = _get_media_dir(tg_service) / Path(target_meta["stored_name"]).name
+    if image_path.is_file():
+        try:
+            image_path.unlink()
+        except OSError:
+            pass
+
+    remaining = [m for m in existing_images if m["id"] != image_id]
+    _sync_images_metadata(post, remaining)
+    post.update_content()
+    saved = service.storage.save(post)
+
+    log_storage.add(
+        action="image.deleted",
+        message=f'Видалено фото "{target_meta["filename"]}" із поста "{saved.title}"',
+        user=actor,
+        level=LogLevel.INFO,
+        category=LogCategory.POST,
+        post_id=saved.id,
+        details={"remaining_images": len(remaining)},
+    )
+    return saved
+
+
 @router.post("/{post_id}/image", response_model=PostItem)
 async def upload_post_image(
     post_id: str,
@@ -537,60 +723,15 @@ async def upload_post_image(
     tg_service: TelegramService = Depends(get_telegram_service),
     log_storage: LogStorage = Depends(get_log_storage),
 ) -> PostItem:
-    """Attach or replace a photo/image on an existing post."""
-    post = service.get_post(post_id)
-    if not post:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
-
-    original_filename = _sanitize_filename(file.filename or "photo.jpg", default="photo.jpg")
-    if not is_image(original_filename):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported image format. Allowed: .jpg, .jpeg, .png, .webp",
-        )
-
-    content = await file.read()
-    if not content:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded image file is empty.",
-        )
-    if len(content) > MAX_IMAGE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Image file exceeds Telegram's 10 MB photo limit.",
-        )
-
-    media_dir = _get_media_dir(tg_service)
-    media_dir.mkdir(parents=True, exist_ok=True)
-
-    _remove_post_image_file(post, media_dir)
-
-    stored_name = f"{post.id}_img_{original_filename}"
-    dest_path = media_dir / stored_name
-    dest_path.write_bytes(content)
-
-    post.metadata["image_filename"] = original_filename
-    post.metadata["image_stored_name"] = stored_name
-    post.metadata["image_size"] = len(content)
-    post.metadata["image_content_type"] = file.content_type or "image/jpeg"
-
-    post.update_content()
-    saved = service.storage.save(post)
-
-    log_storage.add(
-        action="image.uploaded",
-        message=f'Прикріплено фото "{original_filename}" до поста "{saved.title}"',
-        user=actor,
-        level=LogLevel.SUCCESS,
-        category=LogCategory.POST,
-        post_id=saved.id,
-        details={
-            "image_filename": original_filename,
-            "image_size": len(content),
-        },
+    """Attach a single photo to a post (backward-compatible wrapper around multi-image upload)."""
+    return await upload_post_images(
+        post_id=post_id,
+        files=[file],
+        actor=actor,
+        service=service,
+        tg_service=tg_service,
+        log_storage=log_storage,
     )
-    return saved
 
 
 @router.get("/{post_id}/image")
@@ -599,22 +740,24 @@ async def get_post_image(
     service: PostGeneratorService = Depends(get_post_service),
     tg_service: TelegramService = Depends(get_telegram_service),
 ) -> FileResponse:
-    """Serve the attached photo for preview in the web UI."""
+    """Serve the first attached photo for preview in the web UI."""
     post = service.get_post(post_id)
     if not post:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
-    if not post.metadata.get("image_stored_name"):
+    images_meta = get_post_images_meta(post)
+    if not images_meta:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image file not found")
 
     image_path = resolve_post_image_path(post, media_dir=_get_media_dir(tg_service))
     if image_path is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image file not found")
 
+    first = images_meta[0]
     return FileResponse(
         path=image_path,
-        media_type=str(post.metadata.get("image_content_type") or "image/jpeg"),
-        filename=str(post.metadata.get("image_filename") or image_path.name),
+        media_type=first["content_type"],
+        filename=first["filename"],
     )
 
 
@@ -626,22 +769,21 @@ async def delete_post_image(
     tg_service: TelegramService = Depends(get_telegram_service),
     log_storage: LogStorage = Depends(get_log_storage),
 ) -> PostItem:
-    """Detach and delete the photo attached to a post."""
+    """Detach and delete all photos attached to a post."""
     post = service.get_post(post_id)
     if not post:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
-    old_filename = post.metadata.get("image_filename")
-    _remove_post_image_file(post, _get_media_dir(tg_service))
-    for key in _IMAGE_META_KEYS:
-        post.metadata.pop(key, None)
+    old_count = len(get_post_images_meta(post))
+    _remove_post_image_files(post, _get_media_dir(tg_service))
+    _sync_images_metadata(post, [])
 
     post.update_content()
     saved = service.storage.save(post)
 
     log_storage.add(
         action="image.deleted",
-        message=f'Видалено фото "{old_filename or "photo"}" із поста "{saved.title}"',
+        message=f'Видалено всі фото ({old_count}) із поста "{saved.title}"',
         user=actor,
         level=LogLevel.INFO,
         category=LogCategory.POST,
@@ -699,6 +841,7 @@ async def publish_post(
 
     message_ids = result.get("telegram_message_ids") or [result["telegram_message_id"]]
     has_image = bool(result.get("has_image", False))
+    image_count = int(result.get("image_count", 1 if has_image else 0))
     has_audio = bool(result.get("has_audio", False))
 
     if req.target == "channel":
@@ -709,7 +852,9 @@ async def publish_post(
         post = service.storage.save(post)
 
     media_parts = []
-    if has_image:
+    if image_count > 1:
+        media_parts.append(f"альбом {image_count} фото")
+    elif has_image:
         media_parts.append("фото")
     if has_audio:
         media_parts.append("аудіо в наступному повідомленні")
@@ -728,6 +873,7 @@ async def publish_post(
                 "telegram_message_id": result["telegram_message_id"],
                 "telegram_message_ids": message_ids,
                 "has_image": has_image,
+                "image_count": image_count,
                 "has_audio": has_audio,
             },
         )
@@ -744,6 +890,7 @@ async def publish_post(
                 "telegram_message_id": result["telegram_message_id"],
                 "telegram_message_ids": message_ids,
                 "has_image": has_image,
+                "image_count": image_count,
                 "has_audio": has_audio,
             },
         )
@@ -756,6 +903,7 @@ async def publish_post(
         chat_id=result["chat_id"],
         target=result["target"],
         has_image=has_image,
+        image_count=image_count,
         has_audio=has_audio,
     )
 
@@ -775,7 +923,7 @@ async def delete_post(
 
     media_dir = _get_media_dir(tg_service)
     _remove_post_audio_file(existing, media_dir)
-    _remove_post_image_file(existing, media_dir)
+    _remove_post_image_files(existing, media_dir)
     service.delete_post(post_id)
 
     log_storage.add(

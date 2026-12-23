@@ -2,12 +2,16 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
 
-from api.dependencies import get_actor, get_log_storage
+from api.dependencies import get_current_user, get_log_storage, require_admin
 from api.schemas import LogClearResponse
 from shared.logs import LogStorage
-from shared.models import LogCategory, LogEntry, LogLevel
+from shared.models import LogCategory, LogEntry, LogLevel, UserPublic
 
-router = APIRouter(prefix="/api/v1/logs", tags=["logs"])
+router = APIRouter(
+    prefix="/api/v1/logs",
+    tags=["logs"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("", response_model=List[LogEntry])
@@ -31,15 +35,16 @@ async def list_logs(
 
 @router.delete("", response_model=LogClearResponse)
 async def clear_logs(
-    actor: str = Depends(get_actor),
+    admin: UserPublic = Depends(require_admin),
     log_storage: LogStorage = Depends(get_log_storage),
 ) -> LogClearResponse:
-    """Clear all stored activity logs."""
+    """Clear all stored activity logs (admin only)."""
     cleared = log_storage.clear()
     log_storage.add(
         action="logs.cleared",
         message=f"Очищено історію логів ({cleared} записів)",
-        user=actor,
+        user=admin.username,
+        user_id=admin.id,
         level=LogLevel.INFO,
         category=LogCategory.SYSTEM,
         details={"cleared": cleared},

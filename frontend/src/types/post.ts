@@ -4,7 +4,47 @@ export type PostSource = 'youtube' | 'song_text' | 'image'
 
 export type LogLevel = 'info' | 'success' | 'warning' | 'error'
 
-export type LogCategory = 'post' | 'ai' | 'telegram' | 'audio' | 'system'
+export type LogCategory = 'post' | 'ai' | 'telegram' | 'audio' | 'auth' | 'system'
+
+export type UserRole = 'admin' | 'editor'
+
+export interface UserPublic {
+  id: number
+  login: string
+  username: string
+  role: UserRole
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface LoginResponse {
+  access_token: string
+  token_type: string
+  user: UserPublic
+}
+
+export interface UserCreatePayload {
+  login: string
+  password: string
+  username: string
+  role: UserRole
+}
+
+export interface UserUpdatePayload {
+  username?: string
+  role?: UserRole
+  is_active?: boolean
+  new_password?: string
+}
+
+export interface PostImageMeta {
+  id: string
+  filename: string
+  stored_name: string
+  size: number
+  content_type: string
+}
 
 export interface PostItem {
   id: string
@@ -55,6 +95,7 @@ export interface PostPublishResponse {
   chat_id: string
   target: 'channel' | 'manager'
   has_image?: boolean
+  image_count?: number
   has_audio?: boolean
 }
 

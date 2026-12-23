@@ -27,5 +27,8 @@ Materials/
 materials/
 backend/shared/data/media/
 backend/shared/data/logs.json
+backend/shared/data/*.db
+backend/shared/data/*.db-wal
+backend/shared/data/*.db-shm
 .DS_Store
 Thumbs.db

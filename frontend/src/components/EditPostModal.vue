@@ -5,6 +5,8 @@ import {
   NDynamicTags,
   NForm,
   NFormItem,
+  NImage,
+  NImageGroup,
   NInput,
   NModal,
   NPopconfirm,
@@ -15,8 +17,10 @@ import {
   type UploadFileInfo,
   type UploadInst,
 } from 'naive-ui'
-import { getPostAudioUrl, getPostImageUrl } from '../api/client'
+import { getPostAudioUrl, getPostImageByIdUrl, getPostImagesMeta } from '../api/client'
 import type { PostItem, PostStatus, PostUpdatePayload } from '../types/post'
+
+const MAX_POST_IMAGES = 10
 
 const props = defineProps<{
   show: boolean
@@ -30,8 +34,9 @@ const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'save', postId: string, payload: PostUpdatePayload): void
   (e: 'publish', postId: string, target: 'channel' | 'manager'): void
-  (e: 'upload-image', postId: string, file: File): void
-  (e: 'delete-image', postId: string): void
+  (e: 'upload-images', postId: string, files: File[]): void
+  (e: 'delete-image-by-id', postId: string, imageId: string): void
+  (e: 'delete-all-images', postId: string): void
   (e: 'upload-audio', postId: string, file: File): void
   (e: 'delete-audio', postId: string): void
 }>()
@@ -41,8 +46,11 @@ const content = ref('')
 const hashtags = ref<string[]>([])
 const status = ref<PostStatus>('draft')
 const reviewNotes = ref('')
-const imageUploadRef = ref<UploadInst | null>(null)
+const emptyImageUploadList = ref<UploadFileInfo[]>([])
 const audioUploadRef = ref<UploadInst | null>(null)
+
+let pendingImageFiles: File[] = []
+let imageFlushScheduled = false
 
 const statusOptions = [
   { label: 'Draft', value: 'draft' },
@@ -72,16 +80,7 @@ const normalizedTags = computed(() =>
     .map((t) => (t.startsWith('#') ? t : `#${t}`)),
 )
 
-const attachedImageFilename = computed(() => {
-  if (!props.post?.metadata?.image_stored_name) return null
-  const name = props.post.metadata.image_filename
-  return typeof name === 'string' && name.trim() ? name : 'photo.jpg'
-})
-
-const attachedImageUrl = computed(() => {
-  if (!props.post || !attachedImageFilename.value) return null
-  return getPostImageUrl(props.post.id, props.post.updated_at)
-})
+const attachedImages = computed(() => getPostImagesMeta(props.post))
 
 const attachedAudioFilename = computed(() => {
   const name = props.post?.metadata?.audio_filename
@@ -95,11 +94,32 @@ const attachedAudioUrl = computed(() => {
 
 const isMediaBusy = computed(() => Boolean(props.imageBusy || props.audioBusy))
 
-function handleImageSelect(options: { fileList: UploadFileInfo[] }) {
-  const file = options.fileList[0]?.file
-  if (file && props.post) {
-    emit('upload-image', props.post.id, file)
-    imageUploadRef.value?.clear()
+function handleImagesSelect(options: { file: UploadFileInfo; fileList: UploadFileInfo[] }) {
+  if (!props.post) return
+  const candidates: File[] = []
+  if (options.file?.file) candidates.push(options.file.file)
+  for (const entry of options.fileList) {
+    if (entry.file && !candidates.includes(entry.file)) {
+      candidates.push(entry.file)
+    }
+  }
+  for (const file of candidates) {
+    if (!pendingImageFiles.includes(file)) {
+      pendingImageFiles.push(file)
+    }
+  }
+  emptyImageUploadList.value = []
+
+  if (!imageFlushScheduled && pendingImageFiles.length > 0) {
+    imageFlushScheduled = true
+    queueMicrotask(() => {
+      const batch = pendingImageFiles
+      pendingImageFiles = []
+      imageFlushScheduled = false
+      if (props.post && batch.length > 0) {
+        emit('upload-images', props.post.id, batch)
+      }
+    })
   }
 }
 
@@ -167,60 +187,93 @@ function handleSave() {
         </div>
 
         <div class="space-y-3">
-          <!-- Attached Photo (published with text) -->
+          <!-- Attached Photos (published together with text / album) -->
           <div class="rounded-lg border border-neutral-700/40 p-3 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-sm font-medium">
-                <i class="fa-solid fa-image mr-2" />
-                Attached Photo (Published with Text)
-              </span>
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-medium">
+                  <i class="fa-solid fa-images mr-2" />
+                  Attached Photos (Published with Text)
+                </span>
+                <NTag size="tiny" :type="attachedImages.length ? 'success' : 'default'">
+                  {{ attachedImages.length }} / {{ MAX_POST_IMAGES }}
+                </NTag>
+              </div>
               <NSpace size="small">
                 <NUpload
-                  ref="imageUploadRef"
-                  :max="1"
+                  multiple
                   :default-upload="false"
                   :show-file-list="false"
+                  :file-list="emptyImageUploadList"
+                  :disabled="imageBusy || attachedImages.length >= MAX_POST_IMAGES"
                   accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                  @change="handleImageSelect"
+                  @change="handleImagesSelect"
                 >
-                  <NButton size="tiny" secondary :loading="imageBusy">
+                  <NButton
+                    size="tiny"
+                    secondary
+                    :loading="imageBusy"
+                    :disabled="attachedImages.length >= MAX_POST_IMAGES"
+                  >
                     <template #icon>
                       <i class="fa-solid fa-upload" />
                     </template>
-                    {{ attachedImageFilename ? 'Replace Photo' : 'Attach Photo' }}
+                    Add Photos
                   </NButton>
                 </NUpload>
                 <NPopconfirm
-                  v-if="attachedImageFilename"
-                  @positive-click="emit('delete-image', post.id)"
+                  v-if="attachedImages.length > 0"
+                  @positive-click="emit('delete-all-images', post.id)"
                 >
                   <template #trigger>
                     <NButton size="tiny" type="error" quaternary :loading="imageBusy">
                       <template #icon>
                         <i class="fa-solid fa-trash" />
                       </template>
-                      Remove
+                      Remove All
                     </NButton>
                   </template>
-                  Remove attached photo from this post?
+                  Remove all {{ attachedImages.length }} attached photo(s)?
                 </NPopconfirm>
               </NSpace>
             </div>
 
-            <div v-if="attachedImageFilename && attachedImageUrl" class="space-y-2">
-              <div class="text-xs opacity-80 truncate">
-                <i class="fa-solid fa-image mr-1.5" />
-                {{ attachedImageFilename }}
+            <NImageGroup v-if="attachedImages.length > 0">
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div
+                  v-for="(img, idx) in attachedImages"
+                  :key="img.id"
+                  class="rounded-md border border-neutral-700/40 p-1.5 space-y-1"
+                >
+                  <NImage
+                    :src="getPostImageByIdUrl(post.id, img.id, post.updated_at)"
+                    :alt="img.filename"
+                    object-fit="cover"
+                    width="100%"
+                    height="110"
+                    class="w-full block rounded cursor-zoom-in"
+                  />
+                  <div class="flex items-center justify-between gap-1 text-xs">
+                    <span class="truncate opacity-80" :title="img.filename">
+                      {{ idx + 1 }}. {{ img.filename }}
+                    </span>
+                    <NButton
+                      size="tiny"
+                      quaternary
+                      type="error"
+                      :disabled="imageBusy"
+                      @click="emit('delete-image-by-id', post.id, img.id)"
+                    >
+                      <template #icon>
+                        <i class="fa-solid fa-xmark" />
+                      </template>
+                    </NButton>
+                  </div>
+                </div>
               </div>
-              <img
-                :key="attachedImageUrl"
-                :src="attachedImageUrl"
-                alt="Attached post photo"
-                style="max-height: 200px; width: 100%; object-fit: contain; border-radius: 6px;"
-              />
-            </div>
+            </NImageGroup>
             <div v-else class="text-xs opacity-60">
-              No photo attached. Attach a JPG/PNG/WEBP image to publish it together with the post text.
+              No photos attached. Add 1–10 JPG/PNG/WEBP images to publish with the post text (2+ photos are published as a Telegram album).
             </div>
           </div>
 

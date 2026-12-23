@@ -6,8 +6,15 @@ from typing import Any, Dict, Optional
 import pytest
 from fastapi.testclient import TestClient
 
-from api.dependencies import get_log_storage, get_post_service, get_telegram_service
+from api.dependencies import (
+    get_auth_service,
+    get_log_storage,
+    get_post_service,
+    get_telegram_service,
+)
 from api.main import create_app
+from shared.auth_service import AuthService
+from shared.config import DEFAULT_ADMIN_LOGIN, DEFAULT_ADMIN_PASSWORD
 from shared.logs import LogStorage
 from shared.models import PostItem
 from shared.services.post_generator import PostGeneratorService
@@ -61,8 +68,23 @@ class FakeYouTubeService(YouTubeService):
 
 
 @pytest.fixture
-def temp_storage(tmp_path: Path) -> PostStorage:
-    return PostStorage(file_path=tmp_path / "posts.json")
+def temp_db_path(tmp_path: Path) -> Path:
+    return tmp_path / "test_ua_music.db"
+
+
+@pytest.fixture
+def temp_storage(temp_db_path: Path) -> PostStorage:
+    return PostStorage(db_path=temp_db_path)
+
+
+@pytest.fixture
+def temp_log_storage(temp_db_path: Path) -> LogStorage:
+    return LogStorage(db_path=temp_db_path)
+
+
+@pytest.fixture
+def temp_auth_service(temp_db_path: Path) -> AuthService:
+    return AuthService(db_path=temp_db_path)
 
 
 @pytest.fixture
@@ -99,15 +121,24 @@ class FakeTelegramService:
         chat_id: Optional[Any] = None,
     ) -> Dict[str, Any]:
         dest = chat_id or ("@uaoldmusic" if target == "channel" else "879144294")
-        has_image = bool(post.metadata.get("image_stored_name"))
+        raw_images = post.metadata.get("images")
+        if isinstance(raw_images, list) and raw_images:
+            image_count = len(raw_images)
+        else:
+            image_count = 1 if post.metadata.get("image_stored_name") else 0
+        has_image = image_count > 0
         has_audio = bool(post.metadata.get("audio_stored_name"))
-        message_ids = [42, 43] if has_audio else [42]
+        base_count = max(1, image_count)
+        message_ids = [42 + i for i in range(base_count)]
+        if has_audio:
+            message_ids.append(42 + base_count)
         return {
             "telegram_message_id": message_ids[0],
             "telegram_message_ids": message_ids,
             "chat_id": str(dest),
             "target": target,
             "has_image": has_image,
+            "image_count": image_count,
             "has_audio": has_audio,
         }
 
@@ -124,20 +155,33 @@ def telegram_service(tmp_path: Path) -> FakeTelegramService:
 
 
 @pytest.fixture
-def temp_log_storage(tmp_path: Path) -> LogStorage:
-    return LogStorage(file_path=tmp_path / "logs.json")
-
-
-@pytest.fixture
-def api_client(
+def raw_api_client(
     post_service: PostGeneratorService,
     telegram_service: FakeTelegramService,
     temp_log_storage: LogStorage,
+    temp_auth_service: AuthService,
 ) -> TestClient:
+    """Unauthenticated TestClient for testing auth barriers and login flow."""
     app = create_app()
     app.dependency_overrides[get_post_service] = lambda: post_service
     app.dependency_overrides[get_telegram_service] = lambda: telegram_service
     app.dependency_overrides[get_log_storage] = lambda: temp_log_storage
+    app.dependency_overrides[get_auth_service] = lambda: temp_auth_service
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def api_client(
+    raw_api_client: TestClient,
+) -> TestClient:
+    """Authenticated admin TestClient backed by an isolated temporary SQLite DB."""
+    login_resp = raw_api_client.post(
+        "/api/v1/auth/login",
+        json={"login": DEFAULT_ADMIN_LOGIN, "password": DEFAULT_ADMIN_PASSWORD},
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["access_token"]
+    raw_api_client.headers.update({"Authorization": f"Bearer {token}"})
+    return raw_api_client

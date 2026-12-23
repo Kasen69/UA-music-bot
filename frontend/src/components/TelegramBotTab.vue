@@ -7,11 +7,14 @@ import {
   NDescriptions,
   NDescriptionsItem,
   NEmpty,
+  NImage,
+  NImageGroup,
   NPopconfirm,
   NSpace,
   NTag,
 } from 'naive-ui'
-import type { PostItem, TelegramStatus } from '../types/post'
+import { getPostImageByIdUrl, getPostImagesMeta } from '../api/client'
+import type { PostImageMeta, PostItem, TelegramStatus } from '../types/post'
 
 const props = defineProps<{
   telegramStatus: TelegramStatus | null
@@ -37,10 +40,15 @@ function audioFilename(post: PostItem): string | null {
   return typeof name === 'string' && name.trim() ? name : null
 }
 
-function imageFilename(post: PostItem): string | null {
-  if (!post.metadata?.image_stored_name) return null
-  const name = post.metadata.image_filename
-  return typeof name === 'string' && name.trim() ? name : 'photo.jpg'
+function postImages(post: PostItem): PostImageMeta[] {
+  return getPostImagesMeta(post)
+}
+
+function imageCountLabel(post: PostItem): string | null {
+  const images = postImages(post)
+  if (images.length === 0) return null
+  if (images.length === 1) return images[0]?.filename || '1 photo'
+  return `${images.length} photos`
 }
 </script>
 
@@ -103,11 +111,11 @@ function imageFilename(post: PostItem): string | null {
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-medium truncate">{{ post.title }}</span>
               <NTag size="tiny" class="uppercase">{{ post.status }}</NTag>
-              <NTag v-if="imageFilename(post)" size="tiny" type="info" :bordered="false">
+              <NTag v-if="imageCountLabel(post)" size="tiny" type="info" :bordered="false">
                 <template #icon>
-                  <i class="fa-solid fa-image" />
+                  <i class="fa-solid fa-images" />
                 </template>
-                {{ imageFilename(post) }}
+                {{ imageCountLabel(post) }}
               </NTag>
               <NTag v-if="audioFilename(post)" size="tiny" type="success" :bordered="false">
                 <template #icon>
@@ -117,6 +125,20 @@ function imageFilename(post: PostItem): string | null {
               </NTag>
             </div>
             <div class="text-xs opacity-70 truncate">{{ post.content }}</div>
+            <NImageGroup v-if="postImages(post).length > 0">
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                <NImage
+                  v-for="img in postImages(post)"
+                  :key="img.id"
+                  :src="getPostImageByIdUrl(post.id, img.id, post.updated_at)"
+                  :alt="img.filename"
+                  object-fit="cover"
+                  width="48"
+                  height="48"
+                  class="rounded border border-neutral-700/40 cursor-zoom-in"
+                />
+              </div>
+            </NImageGroup>
           </div>
 
           <NSpace size="small" class="shrink-0">

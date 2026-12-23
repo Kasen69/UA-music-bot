@@ -22,7 +22,10 @@ CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-# Shared storage file paths
+# Shared storage & database file paths
+_custom_db = os.getenv("DB_PATH") or os.getenv("DATABASE_PATH")
+DB_PATH = Path(_custom_db) if _custom_db else (SHARED_DIR / "data" / "ua_music.db")
+
 _custom_storage = os.getenv("STORAGE_FILE")
 STORAGE_FILE = Path(_custom_storage) if _custom_storage else (SHARED_DIR / "data" / "posts.json")
 
@@ -33,6 +36,13 @@ _custom_media = os.getenv("MEDIA_DIR")
 MEDIA_DIR = Path(_custom_media) if _custom_media else (SHARED_DIR / "data" / "media")
 MAX_AUDIO_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB Telegram Bot API limit
 MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB Telegram Bot API sendPhoto limit
+MAX_POST_IMAGES = 10  # Telegram Bot API sendMediaGroup max album size
+
+# Team Auth bootstrap defaults (used only when users table is empty)
+DEFAULT_ADMIN_LOGIN = os.getenv("ADMIN_LOGIN", "admin")
+DEFAULT_ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "uamusic2026")
+DEFAULT_ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "@Kasen69")
+SESSION_TTL_DAYS = int(os.getenv("SESSION_TTL_DAYS", "30"))
 
 # FastAPI settings
 API_HOST = os.getenv("API_HOST", "0.0.0.0")

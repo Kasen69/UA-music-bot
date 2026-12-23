@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends
 
-from api.dependencies import get_telegram_service
+from api.dependencies import get_current_user, get_telegram_service
 from api.schemas import TelegramStatusResponse
 from shared.services.telegram_service import TelegramService
 
-router = APIRouter(prefix="/api/v1/telegram", tags=["telegram"])
+router = APIRouter(
+    prefix="/api/v1/telegram",
+    tags=["telegram"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/status", response_model=TelegramStatusResponse)

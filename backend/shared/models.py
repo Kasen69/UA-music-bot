@@ -29,7 +29,25 @@ class LogCategory(str, Enum):
     AI = "ai"
     TELEGRAM = "telegram"
     AUDIO = "audio"
+    AUTH = "auth"
     SYSTEM = "system"
+
+
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    EDITOR = "editor"
+
+
+class UserPublic(BaseModel):
+    """Public representation of a team member (never exposes hashed_password)."""
+
+    id: int
+    login: str
+    username: str
+    role: UserRole = UserRole.EDITOR
+    is_active: bool = True
+    created_at: str
+    updated_at: str
 
 
 class LogEntry(BaseModel):
