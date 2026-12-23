@@ -1,4 +1,4 @@
-import type { PostSource, PostStatus } from '../types/post'
+import type { PostSource, PostStatus, PostType } from '../types/post'
 
 const CREATE_POST_DRAFT_KEY = 'ua_music_create_post_draft_v1'
 
@@ -9,10 +9,15 @@ export interface CreatePostDraft {
   sourceType: PostSource
   sourceRef: string
   status: PostStatus
+  postType: PostType
+  scheduledDate: string
+  scheduledTime: string
+  autoPublish: boolean
 }
 
 const VALID_SOURCES: PostSource[] = ['song_text', 'youtube', 'image']
 const VALID_STATUSES: PostStatus[] = ['draft', 'reviewed', 'approved']
+const VALID_POST_TYPES: PostType[] = ['music', 'interactive']
 
 export function defaultCreatePostDraft(): CreatePostDraft {
   return {
@@ -22,6 +27,10 @@ export function defaultCreatePostDraft(): CreatePostDraft {
     sourceType: 'song_text',
     sourceRef: '',
     status: 'draft',
+    postType: 'music',
+    scheduledDate: '',
+    scheduledTime: '18:00',
+    autoPublish: false,
   }
 }
 
@@ -48,6 +57,19 @@ export function loadCreatePostDraft(): CreatePostDraft {
         typeof parsed.status === 'string' && VALID_STATUSES.includes(parsed.status as PostStatus)
           ? (parsed.status as PostStatus)
           : fallback.status,
+      postType:
+        typeof parsed.postType === 'string' &&
+        VALID_POST_TYPES.includes(parsed.postType as PostType)
+          ? (parsed.postType as PostType)
+          : fallback.postType,
+      scheduledDate:
+        typeof parsed.scheduledDate === 'string' ? parsed.scheduledDate : fallback.scheduledDate,
+      scheduledTime:
+        typeof parsed.scheduledTime === 'string' && parsed.scheduledTime
+          ? parsed.scheduledTime
+          : fallback.scheduledTime,
+      autoPublish:
+        typeof parsed.autoPublish === 'boolean' ? parsed.autoPublish : fallback.autoPublish,
     }
   } catch {
     return fallback

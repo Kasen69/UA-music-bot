@@ -501,3 +501,64 @@ def test_team_auth_login_roles_and_logout(raw_api_client: TestClient):
         f"/api/v1/auth/users/{editor_id}",
         headers=admin_headers,
     ).status_code == 200
+
+
+def test_scheduled_post_and_auto_publish_runner(api_client: TestClient):
+    # 1. Create a due APPROVED post with auto_publish=True -> should be auto-published
+    due_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Запланований пост Пн 18:00",
+            "content": "Текст для автопублікації за графіком.",
+            "hashtags": ["#UAMusic"],
+            "status": "approved",
+            "post_type": "music",
+            "scheduled_at": "2020-01-01T16:00:00+00:00",
+            "auto_publish": True,
+        },
+    )
+    assert due_resp.status_code == 201
+    due_id = due_resp.json()["id"]
+
+    # 2. Create a due DRAFT post with auto_publish=True -> must NOT auto-publish
+    draft_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Незатверджена чернетка Сб",
+            "content": "Інтерактив ще не затверджений.",
+            "hashtags": ["#UAMusic"],
+            "status": "draft",
+            "post_type": "interactive",
+            "scheduled_at": "2020-01-01T16:00:00+00:00",
+            "auto_publish": True,
+        },
+    )
+    assert draft_resp.status_code == 201
+    draft_id = draft_resp.json()["id"]
+
+    # 3. Create a future APPROVED post -> must NOT auto-publish yet
+    future_resp = api_client.post(
+        "/api/v1/posts",
+        json={
+            "title": "Майбутній пост",
+            "content": "Ще не настав час.",
+            "hashtags": ["#UAMusic"],
+            "status": "approved",
+            "post_type": "music",
+            "scheduled_at": "2099-01-01T16:00:00+00:00",
+            "auto_publish": True,
+        },
+    )
+    assert future_resp.status_code == 201
+    future_id = future_resp.json()["id"]
+
+    # Trigger scheduled auto-publish check
+    run_resp = api_client.post("/api/v1/posts/run-scheduled")
+    assert run_resp.status_code == 200
+    body = run_resp.json()
+    assert body["published_count"] == 1
+    assert body["published_ids"] == [due_id]
+
+    assert api_client.get(f"/api/v1/posts/{due_id}").json()["status"] == "published"
+    assert api_client.get(f"/api/v1/posts/{draft_id}").json()["status"] == "draft"
+    assert api_client.get(f"/api/v1/posts/{future_id}").json()["status"] == "approved"

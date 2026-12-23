@@ -44,6 +44,15 @@ DEFAULT_ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "uamusic2026")
 DEFAULT_ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "@Kasen69")
 SESSION_TTL_DAYS = int(os.getenv("SESSION_TTL_DAYS", "30"))
 
+# Scheduled Auto-Publisher settings
+ENABLE_AUTO_PUBLISH = os.getenv("ENABLE_AUTO_PUBLISH", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+AUTO_PUBLISH_INTERVAL_SECONDS = max(10, int(os.getenv("AUTO_PUBLISH_INTERVAL_SECONDS", "30")))
+
 # FastAPI settings
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = int(os.getenv("API_PORT", "8000"))

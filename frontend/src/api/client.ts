@@ -1,4 +1,5 @@
 import type {
+  AutoPublishRunResponse,
   LogCategory,
   LogEntry,
   LogLevel,
@@ -240,6 +241,12 @@ export async function fetchPosts(status?: PostStatus): Promise<PostItem[]> {
 
 export async function syncTelegramPosts(): Promise<TelegramSyncResponse> {
   return request<TelegramSyncResponse>('/api/v1/posts/sync-telegram', {
+    method: 'POST',
+  })
+}
+
+export async function runScheduledAutoPublish(): Promise<AutoPublishRunResponse> {
+  return request<AutoPublishRunResponse>('/api/v1/posts/run-scheduled', {
     method: 'POST',
   })
 }

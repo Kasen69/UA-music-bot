@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  NAlert,
   NButton,
   NCard,
   NDynamicTags,
@@ -14,6 +13,7 @@ import {
   NPopconfirm,
   NSelect,
   NSpace,
+  NSwitch,
   NTabPane,
   NTabs,
   NTag,
@@ -22,7 +22,7 @@ import {
   useMessage,
   type UploadFileInfo,
 } from 'naive-ui'
-import type { PostCreatePayload, PostSource, PostStatus } from '../types/post'
+import type { PostCreatePayload, PostItem, PostSource, PostStatus, PostType } from '../types/post'
 import {
   clearCreatePostDraft,
   clearCreatePostMediaCache,
@@ -31,6 +31,12 @@ import {
   loadCreatePostDraft,
   saveCreatePostDraft,
 } from '../utils/createPostDraft'
+import {
+  DEFAULT_PUBLISH_TIME,
+  combineLocalDateAndTimeToIso,
+  getUpcomingSlots,
+  type ScheduleSlot,
+} from '../utils/schedule'
 
 const MAX_POST_IMAGES = 10
 
@@ -40,10 +46,11 @@ interface LocalPhotoItem {
   previewUrl: string
 }
 
-defineProps<{
+const props = defineProps<{
   saving: boolean
   aiLoading: boolean
   channelUsername: string
+  posts: PostItem[]
 }>()
 
 const emit = defineEmits<{
@@ -68,6 +75,10 @@ const hashtags = ref<string[]>([...initialDraft.hashtags])
 const sourceType = ref<PostSource>(initialDraft.sourceType)
 const sourceRef = ref(initialDraft.sourceRef)
 const status = ref<PostStatus>(initialDraft.status)
+const postType = ref<PostType>(initialDraft.postType)
+const scheduledDate = ref(initialDraft.scheduledDate)
+const scheduledTime = ref(initialDraft.scheduledTime || DEFAULT_PUBLISH_TIME)
+const autoPublish = ref(initialDraft.autoPublish)
 
 function fileKey(file: File): string {
   return `${file.name}_${file.size}_${file.lastModified}`
@@ -112,6 +123,25 @@ const statusOptions = [
   { label: 'Approved', value: 'approved' },
 ]
 
+const postTypeOptions = [
+  { label: 'Music Post (Пн / Ср / Пт)', value: 'music' },
+  { label: 'Interactive (Сб)', value: 'interactive' },
+]
+
+const upcomingSlots = computed(() => getUpcomingSlots(props.posts, 6))
+
+function pickSlot(slot: ScheduleSlot) {
+  scheduledDate.value = slot.dateKey
+  if (!scheduledTime.value) scheduledTime.value = DEFAULT_PUBLISH_TIME
+  postType.value = slot.postType
+}
+
+function clearSchedule() {
+  scheduledDate.value = ''
+  scheduledTime.value = DEFAULT_PUBLISH_TIME
+  autoPublish.value = false
+}
+
 const normalizedTags = computed(() =>
   hashtags.value
     .map((t) => t.trim())
@@ -132,7 +162,7 @@ const hasDraftData = computed(
 
 // Auto-save form fields to localStorage on every change
 watch(
-  [title, content, hashtags, sourceType, sourceRef, status],
+  [title, content, hashtags, sourceType, sourceRef, status, postType, scheduledDate, scheduledTime, autoPublish],
   () => {
     saveCreatePostDraft({
       title: title.value,
@@ -141,6 +171,10 @@ watch(
       sourceType: sourceType.value,
       sourceRef: sourceRef.value,
       status: status.value,
+      postType: postType.value,
+      scheduledDate: scheduledDate.value,
+      scheduledTime: scheduledTime.value,
+      autoPublish: autoPublish.value,
     })
   },
   { deep: true },
@@ -237,6 +271,9 @@ function clearPostAudio() {
 }
 
 function buildPayload(): PostCreatePayload {
+  const scheduledIso = scheduledDate.value
+    ? combineLocalDateAndTimeToIso(scheduledDate.value, scheduledTime.value || DEFAULT_PUBLISH_TIME)
+    : null
   return {
     title: title.value.trim(),
     content: content.value.trim(),
@@ -244,6 +281,9 @@ function buildPayload(): PostCreatePayload {
     source_type: postPhotoItems.value.length > 0 ? 'image' : sourceType.value,
     source_ref: sourceRef.value.trim(),
     status: status.value,
+    post_type: postType.value,
+    scheduled_at: scheduledIso,
+    auto_publish: Boolean(scheduledIso && autoPublish.value),
   }
 }
 
@@ -275,6 +315,10 @@ function resetManualForm() {
   sourceType.value = fresh.sourceType
   sourceRef.value = fresh.sourceRef
   status.value = fresh.status
+  postType.value = fresh.postType
+  scheduledDate.value = fresh.scheduledDate
+  scheduledTime.value = fresh.scheduledTime
+  autoPublish.value = fresh.autoPublish
   clearAllPostPhotos()
   clearPostAudio()
   clearCreatePostDraft()
@@ -376,6 +420,47 @@ defineExpose({ resetManualForm })
           <NFormItem label="Status">
             <NSelect v-model:value="status" :options="statusOptions" />
           </NFormItem>
+        </div>
+
+        <!-- Simple Schedule Row -->
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <NFormItem label="Publish Date">
+            <NInput
+              v-model:value="scheduledDate"
+              type="text"
+              placeholder="YYYY-MM-DD (optional)"
+              clearable
+            />
+          </NFormItem>
+          <NFormItem label="Publish Time">
+            <NInput v-model:value="scheduledTime" placeholder="18:00" :disabled="!scheduledDate" />
+          </NFormItem>
+          <NFormItem label="Post Type">
+            <NSelect v-model:value="postType" :options="postTypeOptions" />
+          </NFormItem>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="flex flex-wrap gap-1.5">
+            <NButton
+              v-for="slot in upcomingSlots.slice(0, 4)"
+              :key="slot.dateKey"
+              size="tiny"
+              :type="scheduledDate === slot.dateKey ? 'primary' : 'default'"
+              :secondary="scheduledDate !== slot.dateKey"
+              @click="pickSlot(slot)"
+            >
+              {{ slot.dayShort }} {{ slot.dateDisplay }}
+            </NButton>
+            <NButton v-if="scheduledDate" size="tiny" quaternary @click="clearSchedule">
+              Clear
+            </NButton>
+          </div>
+
+          <div v-if="scheduledDate" class="flex items-center gap-2 text-xs">
+            <span class="opacity-75">Auto-publish</span>
+            <NSwitch v-model:value="autoPublish" size="small" />
+          </div>
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2 mt-2">
@@ -498,10 +583,6 @@ defineExpose({ resetManualForm })
             </div>
           </div>
         </div>
-
-        <NAlert type="info" :show-icon="false" class="mt-4">
-          Telegram flow: <strong>Photo(s) + Text</strong> are published together (2–10 photos as an album), and the <strong>Music file</strong> (if attached) is sent immediately in the next message.
-        </NAlert>
 
         <div class="flex flex-wrap justify-end gap-2 pt-4">
           <NButton :disabled="saving" @click="resetManualForm">Clear</NButton>

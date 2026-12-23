@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from shared.models import PostItem, PostSource, PostStatus
+from shared.models import PostItem, PostSource, PostStatus, PostType
 from shared.services.gemini_service import GeminiService
 from shared.services.youtube_service import YouTubeService
 from shared.storage import PostStorage
@@ -107,6 +107,9 @@ class PostGeneratorService:
         source_type: PostSource = PostSource.SONG_TEXT,
         source_ref: str = "",
         status: PostStatus = PostStatus.DRAFT,
+        post_type: PostType = PostType.MUSIC,
+        scheduled_at: Optional[str] = None,
+        auto_publish: bool = False,
     ) -> PostItem:
         """Create and persist a manual post without calling Gemini."""
         post = PostItem(
@@ -117,6 +120,9 @@ class PostGeneratorService:
             source_type=source_type,
             source_ref=source_ref,
             status=status,
+            post_type=post_type,
+            scheduled_at=scheduled_at,
+            auto_publish=auto_publish if scheduled_at else False,
         )
         return self.storage.save(post)
 
@@ -138,8 +144,12 @@ class PostGeneratorService:
         new_hashtags: Optional[List[str]] = None,
         new_status: Optional[PostStatus] = None,
         review_notes: Optional[str] = None,
+        post_type: Optional[PostType] = None,
+        scheduled_at: Optional[str] = None,
+        clear_schedule: bool = False,
+        auto_publish: Optional[bool] = None,
     ) -> Optional[PostItem]:
-        """Edit post text, title, hashtags, or review status."""
+        """Edit post text, title, hashtags, schedule, or review status."""
         return self.storage.update(
             post_id=post_id,
             new_content=new_content,
@@ -147,6 +157,10 @@ class PostGeneratorService:
             new_hashtags=new_hashtags,
             new_status=new_status,
             review_notes=review_notes,
+            post_type=post_type,
+            scheduled_at=scheduled_at,
+            clear_schedule=clear_schedule,
+            auto_publish=auto_publish,
         )
 
     def approve_post(self, post_id: str, notes: Optional[str] = None) -> Optional[PostItem]:

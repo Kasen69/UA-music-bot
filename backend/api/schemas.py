@@ -1,7 +1,7 @@
 from typing import List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
-from shared.models import PostItem, PostSource, PostStatus, UserPublic, UserRole
+from shared.models import PostItem, PostSource, PostStatus, PostType, UserPublic, UserRole
 
 
 class HealthResponse(BaseModel):
@@ -17,6 +17,9 @@ class PostCreateRequest(BaseModel):
     source_type: PostSource = Field(default=PostSource.SONG_TEXT)
     source_ref: str = Field(default="", description="Source URL or reference")
     status: PostStatus = Field(default=PostStatus.DRAFT)
+    post_type: PostType = Field(default=PostType.MUSIC)
+    scheduled_at: Optional[str] = Field(None, description="ISO-8601 UTC scheduled publish datetime")
+    auto_publish: bool = Field(default=False)
 
 
 class PostUpdateRequest(BaseModel):
@@ -25,6 +28,10 @@ class PostUpdateRequest(BaseModel):
     hashtags: Optional[List[str]] = None
     status: Optional[PostStatus] = None
     review_notes: Optional[str] = None
+    post_type: Optional[PostType] = None
+    scheduled_at: Optional[str] = None
+    clear_schedule: bool = False
+    auto_publish: Optional[bool] = None
 
 
 class PostApproveRequest(BaseModel):
@@ -76,6 +83,12 @@ class TelegramSyncResponse(BaseModel):
     checked: int
     reverted_count: int
     reverted_ids: List[str] = Field(default_factory=list)
+    posts: List[PostItem] = Field(default_factory=list)
+
+
+class AutoPublishRunResponse(BaseModel):
+    published_count: int
+    published_ids: List[str] = Field(default_factory=list)
     posts: List[PostItem] = Field(default_factory=list)
 
 

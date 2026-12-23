@@ -2,6 +2,8 @@ export type PostStatus = 'draft' | 'reviewed' | 'approved' | 'published'
 
 export type PostSource = 'youtube' | 'song_text' | 'image'
 
+export type PostType = 'music' | 'interactive'
+
 export type LogLevel = 'info' | 'success' | 'warning' | 'error'
 
 export type LogCategory = 'post' | 'ai' | 'telegram' | 'audio' | 'auth' | 'system'
@@ -54,6 +56,9 @@ export interface PostItem {
   source_type: PostSource
   source_ref: string
   status: PostStatus
+  post_type?: PostType
+  scheduled_at?: string | null
+  auto_publish?: boolean
   created_at: string
   updated_at: string
   review_notes: string | null
@@ -67,6 +72,9 @@ export interface PostCreatePayload {
   source_type: PostSource
   source_ref: string
   status: PostStatus
+  post_type?: PostType
+  scheduled_at?: string | null
+  auto_publish?: boolean
 }
 
 export interface PostUpdatePayload {
@@ -75,6 +83,16 @@ export interface PostUpdatePayload {
   hashtags?: string[]
   status?: PostStatus
   review_notes?: string | null
+  post_type?: PostType
+  scheduled_at?: string | null
+  clear_schedule?: boolean
+  auto_publish?: boolean
+}
+
+export interface AutoPublishRunResponse {
+  published_count: number
+  published_ids: string[]
+  posts: PostItem[]
 }
 
 export interface TelegramStatus {

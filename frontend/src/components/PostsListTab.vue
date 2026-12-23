@@ -16,6 +16,7 @@ import {
 } from 'naive-ui'
 import { getPostImageByIdUrl, getPostImagesMeta } from '../api/client'
 import type { PostImageMeta, PostItem, PostStatus } from '../types/post'
+import { formatScheduledBadge } from '../utils/schedule'
 
 const props = defineProps<{
   posts: PostItem[]
@@ -182,6 +183,25 @@ function postImages(post: PostItem): PostImageMeta[] {
           <div class="space-y-3">
             <div class="flex flex-wrap items-center gap-2 text-xs opacity-70">
               <NTag size="tiny" bordered>{{ sourceLabel(post.source_type) }}</NTag>
+              <NTag
+                v-if="post.post_type === 'interactive'"
+                size="tiny"
+                type="warning"
+                :bordered="false"
+              >
+                Interactive
+              </NTag>
+              <NTag
+                v-if="post.scheduled_at"
+                size="tiny"
+                :type="post.auto_publish ? 'primary' : 'default'"
+                :bordered="true"
+              >
+                <template #icon>
+                  <i class="fa-regular fa-calendar" />
+                </template>
+                {{ formatScheduledBadge(post.scheduled_at) }}{{ post.auto_publish ? ' (Auto)' : '' }}
+              </NTag>
               <NTag v-if="postImages(post).length > 0" size="tiny" type="info" :bordered="false">
                 <template #icon>
                   <i class="fa-solid fa-images" />

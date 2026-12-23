@@ -18,6 +18,7 @@ from api.dependencies import (
     get_telegram_service,
 )
 from api.schemas import (
+    AutoPublishRunResponse,
     MessageResponse,
     PostApproveRequest,
     PostCreateRequest,
@@ -36,6 +37,7 @@ from shared.config import (
 from shared.logs import LogStorage
 from shared.memory import free_memory
 from shared.models import LogCategory, LogLevel, PostItem, PostStatus
+from shared.scheduler import run_due_auto_publish
 from shared.services.music import is_audio, is_image
 from shared.services.post_generator import PostGeneratorService
 from shared.services.telegram_service import (
@@ -207,6 +209,25 @@ async def sync_telegram_posts(
     )
 
 
+@router.post("/run-scheduled", response_model=AutoPublishRunResponse)
+async def run_scheduled_auto_publish(
+    service: PostGeneratorService = Depends(get_post_service),
+    tg_service: TelegramService = Depends(get_telegram_service),
+    log_storage: LogStorage = Depends(get_log_storage),
+) -> AutoPublishRunResponse:
+    """Manually trigger a check for all due scheduled posts with auto_publish enabled."""
+    published_ids = await run_due_auto_publish(
+        post_service=service,
+        tg_service=tg_service,
+        log_storage=log_storage,
+    )
+    return AutoPublishRunResponse(
+        published_count=len(published_ids),
+        published_ids=published_ids,
+        posts=service.get_all_posts(),
+    )
+
+
 @router.post("", response_model=PostItem, status_code=status.HTTP_201_CREATED)
 async def create_post(
     payload: PostCreateRequest,
@@ -222,6 +243,9 @@ async def create_post(
         source_type=payload.source_type,
         source_ref=payload.source_ref,
         status=payload.status,
+        post_type=payload.post_type,
+        scheduled_at=payload.scheduled_at,
+        auto_publish=payload.auto_publish,
     )
     log_storage.add(
         action="post.created",
@@ -400,6 +424,10 @@ async def update_post(
         new_hashtags=payload.hashtags,
         new_status=payload.status,
         review_notes=payload.review_notes,
+        post_type=payload.post_type,
+        scheduled_at=payload.scheduled_at,
+        clear_schedule=payload.clear_schedule,
+        auto_publish=payload.auto_publish,
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")

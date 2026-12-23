@@ -17,6 +17,11 @@ class PostSource(str, Enum):
     IMAGE = "image"
 
 
+class PostType(str, Enum):
+    MUSIC = "music"
+    INTERACTIVE = "interactive"
+
+
 class LogLevel(str, Enum):
     INFO = "info"
     SUCCESS = "success"
@@ -74,6 +79,9 @@ class PostItem(BaseModel):
     source_type: PostSource = Field(..., description="Source type: youtube, song_text, image")
     source_ref: str = Field("", description="URL, song name, or image file path")
     status: PostStatus = Field(default=PostStatus.DRAFT, description="Review status")
+    post_type: PostType = Field(default=PostType.MUSIC, description="music (Mon/Wed/Fri) or interactive (Sat)")
+    scheduled_at: Optional[str] = Field(None, description="ISO-8601 UTC scheduled publish datetime")
+    auto_publish: bool = Field(default=False, description="Whether background scheduler should auto-publish at scheduled_at")
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     review_notes: Optional[str] = Field(None, description="User notes or review comments")
@@ -89,6 +97,10 @@ class PostItem(BaseModel):
         new_hashtags: Optional[List[str]] = None,
         new_status: Optional[PostStatus] = None,
         notes: Optional[str] = None,
+        post_type: Optional[PostType] = None,
+        scheduled_at: Optional[str] = None,
+        clear_schedule: bool = False,
+        auto_publish: Optional[bool] = None,
     ) -> None:
         """Update post content and refresh updated_at timestamp."""
         if new_content is not None:
@@ -101,4 +113,13 @@ class PostItem(BaseModel):
             self.status = new_status
         if notes is not None:
             self.review_notes = notes
+        if post_type is not None:
+            self.post_type = post_type
+        if clear_schedule:
+            self.scheduled_at = None
+            self.auto_publish = False
+        elif scheduled_at is not None:
+            self.scheduled_at = scheduled_at
+        if auto_publish is not None and not clear_schedule:
+            self.auto_publish = auto_publish
         self.updated_at = datetime.now(timezone.utc).isoformat()

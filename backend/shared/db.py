@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS posts (
     source_type TEXT NOT NULL DEFAULT 'song_text',
     source_ref TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'draft',
+    post_type TEXT NOT NULL DEFAULT 'music',
+    scheduled_at TEXT,
+    auto_publish INTEGER NOT NULL DEFAULT 0,
     review_notes TEXT,
     metadata TEXT NOT NULL DEFAULT '{}',
     author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -223,6 +226,21 @@ def _seed_default_admin(conn: sqlite3.Connection) -> None:
     logger.info("Seeded default admin account '%s' (%s).", DEFAULT_ADMIN_LOGIN, DEFAULT_ADMIN_USERNAME)
 
 
+def _migrate_schema_columns(conn: sqlite3.Connection) -> None:
+    """Safely add new columns to existing SQLite databases without losing data."""
+    existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(posts)").fetchall()}
+    migrations = [
+        ("post_type", "ALTER TABLE posts ADD COLUMN post_type TEXT NOT NULL DEFAULT 'music'"),
+        ("scheduled_at", "ALTER TABLE posts ADD COLUMN scheduled_at TEXT"),
+        ("auto_publish", "ALTER TABLE posts ADD COLUMN auto_publish INTEGER NOT NULL DEFAULT 0"),
+    ]
+    for col_name, sql in migrations:
+        if col_name not in existing_cols:
+            conn.execute(sql)
+            logger.info("Added missing column posts.%s to SQLite database.", col_name)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_posts_scheduled_at ON posts(scheduled_at)")
+
+
 def ensure_database(db_path: Optional[Path] = None) -> Path:
     """Initialize SQLite schema, migrate legacy JSON once, and seed default admin."""
     resolved = Path(db_path or DB_PATH)
@@ -233,6 +251,7 @@ def ensure_database(db_path: Optional[Path] = None) -> Path:
         conn = _connect(resolved)
         try:
             conn.executescript(SCHEMA_SQL)
+            _migrate_schema_columns(conn)
             _seed_default_admin(conn)
             _migrate_legacy_json(conn, resolved)
             conn.commit()

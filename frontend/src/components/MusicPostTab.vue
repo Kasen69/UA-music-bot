@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import {
-  NAlert,
   NButton,
   NCard,
   NDynamicTags,
@@ -420,10 +419,6 @@ defineExpose({ resetForm })
             <audio :src="audioPreviewUrl" controls class="w-full h-9" />
           </div>
         </div>
-
-        <NAlert type="info" :show-icon="false" class="mt-4">
-          Message 1: <strong>Photo / Photo Album + Text</strong> (or Text if no photos). Message 2: <strong>Music file</strong> sent immediately right below the post.
-        </NAlert>
 
         <div class="flex flex-wrap justify-end gap-2 pt-4">
           <NSpace>

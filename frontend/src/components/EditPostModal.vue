@@ -12,19 +12,29 @@ import {
   NPopconfirm,
   NSelect,
   NSpace,
+  NSwitch,
   NTag,
   NUpload,
   type UploadFileInfo,
   type UploadInst,
 } from 'naive-ui'
 import { getPostAudioUrl, getPostImageByIdUrl, getPostImagesMeta } from '../api/client'
-import type { PostItem, PostStatus, PostUpdatePayload } from '../types/post'
+import type { PostItem, PostStatus, PostType, PostUpdatePayload } from '../types/post'
+import {
+  DEFAULT_PUBLISH_TIME,
+  combineLocalDateAndTimeToIso,
+  getUpcomingSlots,
+  isoToLocalDateKey,
+  isoToLocalTime,
+  type ScheduleSlot,
+} from '../utils/schedule'
 
 const MAX_POST_IMAGES = 10
 
 const props = defineProps<{
   show: boolean
   post: PostItem | null
+  posts?: PostItem[]
   saving?: boolean
   imageBusy?: boolean
   audioBusy?: boolean
@@ -46,8 +56,31 @@ const content = ref('')
 const hashtags = ref<string[]>([])
 const status = ref<PostStatus>('draft')
 const reviewNotes = ref('')
+const postType = ref<PostType>('music')
+const scheduledDate = ref('')
+const scheduledTime = ref(DEFAULT_PUBLISH_TIME)
+const autoPublish = ref(false)
 const emptyImageUploadList = ref<UploadFileInfo[]>([])
 const audioUploadRef = ref<UploadInst | null>(null)
+
+const postTypeOptions = [
+  { label: 'Music Post (Пн / Ср / Пт)', value: 'music' },
+  { label: 'Interactive (Сб)', value: 'interactive' },
+]
+
+const upcomingSlots = computed(() => getUpcomingSlots(props.posts || [], 6))
+
+function pickSlot(slot: ScheduleSlot) {
+  scheduledDate.value = slot.dateKey
+  if (!scheduledTime.value) scheduledTime.value = DEFAULT_PUBLISH_TIME
+  postType.value = slot.postType
+}
+
+function clearSchedule() {
+  scheduledDate.value = ''
+  scheduledTime.value = DEFAULT_PUBLISH_TIME
+  autoPublish.value = false
+}
 
 let pendingImageFiles: File[] = []
 let imageFlushScheduled = false
@@ -68,6 +101,10 @@ watch(
       hashtags.value = [...(post.hashtags || [])]
       status.value = post.status
       reviewNotes.value = post.review_notes || ''
+      postType.value = post.post_type || 'music'
+      scheduledDate.value = isoToLocalDateKey(post.scheduled_at) || ''
+      scheduledTime.value = isoToLocalTime(post.scheduled_at)
+      autoPublish.value = Boolean(post.auto_publish)
     }
   },
   { immediate: true },
@@ -133,12 +170,22 @@ function handleAudioSelect(options: { fileList: UploadFileInfo[] }) {
 
 function handleSave() {
   if (!props.post) return
+  const scheduledIso = scheduledDate.value.trim()
+    ? combineLocalDateAndTimeToIso(
+        scheduledDate.value.trim(),
+        scheduledTime.value.trim() || DEFAULT_PUBLISH_TIME,
+      )
+    : null
   emit('save', props.post.id, {
     title: title.value.trim(),
     content: content.value.trim(),
     hashtags: normalizedTags.value,
     status: status.value,
     review_notes: reviewNotes.value.trim() || null,
+    post_type: postType.value,
+    scheduled_at: scheduledIso,
+    clear_schedule: !scheduledIso,
+    auto_publish: Boolean(scheduledIso && autoPublish.value),
   })
 }
 </script>
@@ -184,6 +231,41 @@ function handleSave() {
           <NFormItem label="Review Notes">
             <NInput v-model:value="reviewNotes" placeholder="Optional notes" />
           </NFormItem>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <NFormItem label="Publish Date">
+            <NInput v-model:value="scheduledDate" placeholder="YYYY-MM-DD" clearable />
+          </NFormItem>
+          <NFormItem label="Time">
+            <NInput v-model:value="scheduledTime" placeholder="18:00" :disabled="!scheduledDate" />
+          </NFormItem>
+          <NFormItem label="Post Type">
+            <NSelect v-model:value="postType" :options="postTypeOptions" />
+          </NFormItem>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="flex flex-wrap gap-1.5">
+            <NButton
+              v-for="slot in upcomingSlots.slice(0, 4)"
+              :key="slot.dateKey"
+              size="tiny"
+              :type="scheduledDate === slot.dateKey ? 'primary' : 'default'"
+              :secondary="scheduledDate !== slot.dateKey"
+              @click="pickSlot(slot)"
+            >
+              {{ slot.dayShort }} {{ slot.dateDisplay }}
+            </NButton>
+            <NButton v-if="scheduledDate" size="tiny" quaternary @click="clearSchedule">
+              Clear
+            </NButton>
+          </div>
+
+          <div v-if="scheduledDate" class="flex items-center gap-2 text-xs">
+            <span class="opacity-75">Auto-publish</span>
+            <NSwitch v-model:value="autoPublish" size="small" />
+          </div>
         </div>
 
         <div class="space-y-3">

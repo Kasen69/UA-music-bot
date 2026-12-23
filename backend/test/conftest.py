@@ -162,7 +162,7 @@ def raw_api_client(
     temp_auth_service: AuthService,
 ) -> TestClient:
     """Unauthenticated TestClient for testing auth barriers and login flow."""
-    app = create_app()
+    app = create_app(enable_scheduler=False)
     app.dependency_overrides[get_post_service] = lambda: post_service
     app.dependency_overrides[get_telegram_service] = lambda: telegram_service
     app.dependency_overrides[get_log_storage] = lambda: temp_log_storage

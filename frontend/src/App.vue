@@ -39,6 +39,7 @@ import {
   loginUser,
   logoutUser,
   publishPost,
+  runScheduledAutoPublish,
   setAuthToken,
   setUnauthorizedHandler,
   syncTelegramPosts,
@@ -54,20 +55,24 @@ import LoginView from './components/LoginView.vue'
 import LogsTab from './components/LogsTab.vue'
 import MusicPostTab from './components/MusicPostTab.vue'
 import PostsListTab from './components/PostsListTab.vue'
+import ScheduleTab from './components/ScheduleTab.vue'
 import TeamTab from './components/TeamTab.vue'
 import TelegramBotTab from './components/TelegramBotTab.vue'
 import type {
   LogEntry,
   PostCreatePayload,
   PostItem,
+  PostType,
   PostUpdatePayload,
   TelegramStatus,
   UserCreatePayload,
   UserPublic,
   UserUpdatePayload,
 } from './types/post'
+import { loadCreatePostDraft, saveCreatePostDraft } from './utils/createPostDraft'
+import { isoToLocalDateKey, isoToLocalTime } from './utils/schedule'
 
-type TabKey = 'posts' | 'create' | 'ai' | 'music' | 'telegram' | 'logs' | 'team'
+type TabKey = 'posts' | 'schedule' | 'create' | 'ai' | 'music' | 'telegram' | 'logs' | 'team'
 
 const DashboardShell = defineComponent({
   name: 'DashboardShell',
@@ -129,6 +134,7 @@ const DashboardShell = defineComponent({
     const telegramStatus = ref<TelegramStatus | null>(null)
     const loadingTgStatus = ref(false)
     const syncingTelegram = ref(false)
+    const runningAutoPublish = ref(false)
 
     const logs = ref<LogEntry[]>([])
     const loadingLogs = ref(false)
@@ -145,45 +151,16 @@ const DashboardShell = defineComponent({
       () => telegramStatus.value?.channel_username || '@testautobotua',
     )
 
-    const tabMeta = computed<Record<TabKey, { title: string; subtitle: string }>>(() => ({
-      posts: {
-        title: 'All Posts',
-        subtitle: `Manage drafts, approved posts, and live publications for ${channelUsername.value}`,
-      },
-      create: {
-        title: 'Create Post',
-        subtitle: 'Write a post with multi-photo album and next-message music track (draft auto-saved)',
-      },
-      ai: {
-        title: 'Create with AI',
-        subtitle: 'Generate Ukrainian music posts from YouTube tracks or album artwork using Gemini AI',
-      },
-      music: {
-        title: 'Music Post',
-        subtitle: 'Update an existing draft or compose a full music release post with photo album and audio',
-      },
-      telegram: {
-        title: 'Telegram Bot',
-        subtitle: `Bot status, channel sync, and ready-to-publish queue for ${channelUsername.value}`,
-      },
-      logs: {
-        title: 'Activity Logs',
-        subtitle: 'Audit history of all team actions across Web Studio, Telegram Bot, and auto-sync',
-      },
-      team: {
-        title: currentUser.value?.role === 'admin' ? 'Team & Access' : 'My Account',
-        subtitle:
-          currentUser.value?.role === 'admin'
-            ? 'Manage team logins, roles, passwords, and your own account'
-            : 'View your profile and update your password',
-      },
-    }))
-
     const menuOptions = computed<MenuOption[]>(() => [
       {
         label: `All Posts (${posts.value.length})`,
         key: 'posts',
         icon: () => h('i', { class: 'fa-solid fa-list' }),
+      },
+      {
+        label: 'Schedule',
+        key: 'schedule',
+        icon: () => h('i', { class: 'fa-regular fa-calendar-days' }),
       },
       {
         label: 'Create Post',
@@ -551,6 +528,38 @@ const DashboardShell = defineComponent({
       showEditModal.value = true
     }
 
+    async function handleRunScheduled() {
+      if (runningAutoPublish.value) return
+      runningAutoPublish.value = true
+      try {
+        const res = await runScheduledAutoPublish()
+        posts.value = res.posts
+        saveCachedPosts(res.posts)
+        if (res.published_count > 0) {
+          message.success(`Auto-published ${res.published_count} scheduled post(s)`)
+          void loadLogs()
+        } else {
+          message.info('No due APPROVED posts with Auto-Publish enabled right now')
+        }
+      } catch (err) {
+        message.error(err instanceof Error ? err.message : 'Auto-publish check failed')
+      } finally {
+        runningAutoPublish.value = false
+      }
+    }
+
+    function handleCreateForSlot(slotIso: string, slotPostType: PostType) {
+      const draft = loadCreatePostDraft()
+      saveCreatePostDraft({
+        ...draft,
+        postType: slotPostType,
+        scheduledDate: isoToLocalDateKey(slotIso) || '',
+        scheduledTime: isoToLocalTime(slotIso),
+        autoPublish: true,
+      })
+      activeTab.value = 'create'
+    }
+
     async function handleSaveEdit(postId: string, payload: PostUpdatePayload) {
       savingPost.value = true
       try {
@@ -706,12 +715,25 @@ const DashboardShell = defineComponent({
               activeTab.value = 'create'
             },
           })
+        case 'schedule':
+          return h(ScheduleTab, {
+            posts: posts.value,
+            saving: savingPost.value,
+            busyPostId: busyPostId.value,
+            runningAutoPublish: runningAutoPublish.value,
+            onUpdateSchedule: handleSaveEdit,
+            onEdit: openEditModal,
+            onPublish: handlePublish,
+            onRunScheduled: handleRunScheduled,
+            onCreateForSlot: handleCreateForSlot,
+          })
         case 'create':
           return h(CreatePostTab, {
             ref: createTabRef,
             saving: savingPost.value,
             aiLoading: aiLoading.value,
             channelUsername: channelUsername.value,
+            posts: posts.value,
             onCreate: (
               payload: PostCreatePayload,
               imageFiles: File[],
@@ -914,22 +936,9 @@ const DashboardShell = defineComponent({
                               'div',
                               { class: 'px-4 flex items-center gap-2.5' },
                               [
-                                h('div', { class: 'brand-badge' }, [
-                                  h('i', { class: 'fa-solid fa-headphones' }),
-                                ]),
+                                h('i', { class: 'fa-solid fa-headphones text-lg shrink-0' }),
                                 !collapsed.value
-                                  ? h('div', { class: 'min-w-0' }, [
-                                      h(
-                                        'div',
-                                        { class: 'text-base font-bold truncate leading-snug' },
-                                        'UA Music',
-                                      ),
-                                      h(
-                                        'div',
-                                        { class: 'text-[11px] opacity-65 truncate' },
-                                        channelUsername.value,
-                                      ),
-                                    ])
+                                  ? h('span', { class: 'text-base font-bold truncate' }, 'UA Music')
                                   : null,
                               ],
                             ),
@@ -1061,61 +1070,15 @@ const DashboardShell = defineComponent({
                   h(
                     NLayoutContent,
                     {
-                      contentStyle: 'padding: 24px 28px;',
+                      contentStyle: 'padding: 24px;',
                     },
                     {
                       default: () => [
-                        h('div', { class: 'max-w-6xl mx-auto' }, [
-                          h('div', { class: 'page-header' }, [
-                            h('div', { class: 'space-y-1 min-w-0' }, [
-                              h(
-                                'h1',
-                                {
-                                  class: 'text-xl font-bold tracking-tight',
-                                  style: 'margin: 0;',
-                                },
-                                tabMeta.value[activeTab.value].title,
-                              ),
-                              h(
-                                'p',
-                                {
-                                  class: 'text-xs opacity-70',
-                                  style: 'margin: 0;',
-                                },
-                                tabMeta.value[activeTab.value].subtitle,
-                              ),
-                            ]),
-                            h(
-                              NSpace,
-                              { size: 'small', align: 'center' },
-                              {
-                                default: () => [
-                                  h(
-                                    NTag,
-                                    { size: 'small', bordered: false, type: 'info' },
-                                    { default: () => channelUsername.value },
-                                  ),
-                                  h(
-                                    NTag,
-                                    {
-                                      size: 'small',
-                                      bordered: false,
-                                      type: apiOnline.value ? 'success' : 'error',
-                                    },
-                                    {
-                                      default: () =>
-                                        apiOnline.value ? 'API Online' : 'API Offline',
-                                    },
-                                  ),
-                                ],
-                              },
-                            ),
-                          ]),
-                          renderActiveView(),
-                        ]),
+                        h('div', { class: 'max-w-6xl mx-auto' }, [renderActiveView()]),
                         h(EditPostModal, {
                           show: showEditModal.value,
                           post: editingPost.value,
+                          posts: posts.value,
                           saving: savingPost.value,
                           imageBusy: imageBusy.value,
                           audioBusy: audioBusy.value,
