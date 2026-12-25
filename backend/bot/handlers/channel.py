@@ -1,17 +1,19 @@
+import html
 import logging
+from typing import Optional
 
-from aiogram import Router, F
+from aiogram import F, Router
 from aiogram.enums import ParseMode
-from aiogram.types import Message, LinkPreviewOptions
+from aiogram.types import LinkPreviewOptions, Message
 
-from shared.config import CHANNEL_USERNAME
+from shared.config import CHANNEL_USERNAME, DONATE_URL
 from shared.services.music import is_mp3
 
 
 logger = logging.getLogger(__name__)
 router = Router(name="channel")
 
-COMMENT_TEXT = (
+_SOCIAL_LINKS_BLOCK = (
     "📲 <b>Наші майданчики:</b>\n\n"
     "✈️ <b>Telegram спільнота:</b>\n"
     "• https://t.me/+JAAlAoGKmStiYWUy\n"
@@ -21,10 +23,31 @@ COMMENT_TEXT = (
     "• https://www.youtube.com/@uaoldmusic\n"
     "📸 <b>Instagram:</b>\n"
     "• https://www.instagram.com/uamussicc/\n\n"
+)
+
+_CLOSING_BLOCK = (
     "🖤 <b>Підтримуй українську музику — відкривай нове "
     "та ділися тим, що зачепило.</b>\n"
     "<i>Починаємо з музики — будуємо спільноту.</i>"
 )
+
+
+def build_comment_text(donate_url: Optional[str] = None) -> str:
+    """Build channel auto-comment text with optional Monobank support block."""
+    raw_url = DONATE_URL if donate_url is None else donate_url
+    url = raw_url.strip()
+
+    support_block = ""
+    if url:
+        support_block = (
+            "☕ <b>Підтримати проєкт:</b>\n"
+            f"• {html.escape(url)}\n\n"
+        )
+
+    return f"{_SOCIAL_LINKS_BLOCK}{support_block}{_CLOSING_BLOCK}"
+
+
+COMMENT_TEXT = build_comment_text()
 
 
 def is_music_post(message: Message) -> bool:
@@ -68,7 +91,7 @@ async def comment_music_post(message: Message):
         # Відповідь на пересланий пост у групі
         # з'явиться в коментарях до поста каналу.
         await message.reply(
-            text=COMMENT_TEXT,
+            text=build_comment_text(),
             parse_mode=ParseMode.HTML,
             link_preview_options=LinkPreviewOptions(
                 is_disabled=True,

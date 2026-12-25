@@ -17,6 +17,8 @@ else:
 BOT_TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_BOT_TOKEN = BOT_TOKEN
 CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "")
+DEFAULT_DONATE_URL = "https://send.monobank.ua/jar/4ySYVfn6QY"
+DONATE_URL = os.getenv("DONATE_URL", DEFAULT_DONATE_URL).strip()
 
 # Gemini AI settings
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

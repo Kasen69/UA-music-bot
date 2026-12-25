@@ -3,12 +3,12 @@
 from types import SimpleNamespace
 
 from bot.bot import create_dispatcher
-from bot.handlers.channel import is_music_post
-from bot.handlers.music import _build_output_filename
+from bot.handlers.channel import build_comment_text, is_music_post
+from bot.handlers.music import _build_output_filename, build_support_keyboard
 from bot.handlers.team import _has_access
 from bot.services.team_service import build_announcement_messages
 from bot.states import MusicState
-from shared.config import ADMIN_IDS
+from shared.config import ADMIN_IDS, DEFAULT_DONATE_URL
 
 
 def test_dispatcher_includes_all_routers():
@@ -82,3 +82,35 @@ def test_channel_is_music_post():
 
     text_msg = SimpleNamespace(audio=None, document=None)
     assert is_music_post(text_msg) is False
+
+
+def test_channel_comment_text_with_donate_url():
+    url = "https://send.monobank.ua/jar/4ySYVfn6QY"
+    text = build_comment_text(donate_url=url)
+    assert "☕ <b>Підтримати проєкт:</b>" in text
+    assert f"• {url}" in text
+    # Support block must appear right before the final closing line
+    assert text.index("☕ <b>Підтримати проєкт:</b>") < text.index("🖤 <b>Підтримуй українську музику")
+
+
+def test_channel_comment_text_without_donate_url():
+    for empty_val in ("", "   "):
+        text = build_comment_text(donate_url=empty_val)
+        assert "Підтримати проєкт" not in text
+        assert "☕" not in text
+        assert "📲 <b>Наші майданчики:</b>" in text
+        assert "🖤 <b>Підтримуй українську музику" in text
+
+
+def test_support_keyboard_with_and_without_donate_url():
+    assert DEFAULT_DONATE_URL == "https://send.monobank.ua/jar/4ySYVfn6QY"
+
+    kb = build_support_keyboard(donate_url=DEFAULT_DONATE_URL)
+    assert kb is not None
+    assert len(kb.inline_keyboard) == 1
+    btn = kb.inline_keyboard[0][0]
+    assert btn.text == "☕ Підтримати проєкт"
+    assert btn.url == DEFAULT_DONATE_URL
+
+    assert build_support_keyboard(donate_url="") is None
+    assert build_support_keyboard(donate_url="   ") is None

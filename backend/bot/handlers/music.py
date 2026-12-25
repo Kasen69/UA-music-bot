@@ -19,6 +19,7 @@ from aiogram.types import (
 
 from bot.services.files import download_telegram_file
 from bot.states import MusicState
+from shared.config import DONATE_URL
 from shared.logs import LogStorage
 from shared.memory import free_memory
 from shared.models import LogCategory, LogLevel
@@ -85,6 +86,19 @@ def _back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="⬅️ Назад до меню треку", callback_data="mp3:back")]
+        ]
+    )
+
+
+def build_support_keyboard(donate_url: str | None = None) -> InlineKeyboardMarkup | None:
+    """Return an inline URL button for voluntary project support if DONATE_URL is set."""
+    raw_url = DONATE_URL if donate_url is None else donate_url
+    url = raw_url.strip()
+    if not url:
+        return None
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="☕ Підтримати проєкт", url=url)]
         ]
     )
 
@@ -162,6 +176,14 @@ async def start_command(message: Message, state: FSMContext):
     _cleanup_state_dir(data)
     await state.clear()
 
+    support_kb = build_support_keyboard()
+    support_line = (
+        "\n\n☕ <b>Підтримка спільноти:</b>\n"
+        "• <code>/support</code> — добровільно підтримати проєкт"
+        if support_kb
+        else ""
+    )
+
     await message.answer(
         "👋 <b>Вітаємо у UA Music Bot!</b>\n\n"
         "🎧 <b>Метадані MP3 (тільки в Telegram):</b>\n"
@@ -170,6 +192,24 @@ async def start_command(message: Message, state: FSMContext):
         "• <code>/song &lt;посилання на YouTube або назва&gt;</code> — створення посту/огляду\n"
         "• Надішліть будь-яке <b>фото</b> — аналіз зображення та генерація посту\n"
         "• <code>/help</code> — повний список команд"
+        f"{support_line}",
+        reply_markup=support_kb,
+    )
+
+
+@router.message(Command("support"))
+async def support_command(message: Message):
+    """Надсилає посилання на добровільну підтримку проєкту (Монобанка)."""
+    support_kb = build_support_keyboard()
+    if not support_kb:
+        await message.answer("Наразі посилання на підтримку проєкту не налаштовано.")
+        return
+
+    await message.answer(
+        "☕ <b>Добровільна підтримка UA Music</b>\n\n"
+        "Якщо вам подобається те, що ми робимо для української музики, "
+        "ви можете підтримати розвиток проєкту за кнопкою нижче. Дякуємо! 🖤",
+        reply_markup=support_kb,
     )
 
 

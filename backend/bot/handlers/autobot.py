@@ -14,6 +14,7 @@ from aiogram import Router, F
 from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.types import Message
 
+from bot.handlers.music import build_support_keyboard
 from shared.logs import LogStorage
 from shared.models import LogCategory, LogLevel, PostStatus
 from shared.services.post_generator import PostGeneratorService
@@ -52,6 +53,13 @@ def _tg_actor(message: Message) -> str:
 @router.message(Command("help"))
 async def help_command(message: Message):
     """Показує список доступних команд."""
+    support_kb = build_support_keyboard()
+    support_line = (
+        "\n\n☕ <b>Підтримка:</b>\n"
+        "• <code>/support</code> — добровільно підтримати проєкт"
+        if support_kb
+        else ""
+    )
     text = (
         "🤖 <b>Команди помічника UA Music & Gemini AI:</b>\n\n"
         "🎵 <b>Генерація постів про музику:</b>\n"
@@ -69,8 +77,9 @@ async def help_command(message: Message):
         "🎧 <b>Метадані MP3:</b>\n"
         "• <code>/mp3</code> (або <code>/meta</code>) — змінити назву, автора та обкладинку MP3\n"
         "• <code>/cancel</code> — скинути поточний стан"
+        f"{support_line}"
     )
-    await message.answer(text, parse_mode="HTML")
+    await message.answer(text, parse_mode="HTML", reply_markup=support_kb)
 
 
 @router.message(Command("song"))
